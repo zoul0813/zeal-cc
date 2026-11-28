@@ -31,10 +31,21 @@ TEST_CASES = {
     "product": 44, "index16": 45, "bigglobal": 46,
     "exprwidth": 50, "callwidth": 47, "forward": 48,
     "zeroes": 49, "shortlogic": 51, "indirect": 53,
+    "loop8": 52, "loop9for": "codegen", "loop9while": "codegen",
     "nested": 33, "truth": 41, "widen": 42,
 }
 STAGES = ("parse", "semantic", "codegen")
-REJECTION_DIAGNOSTICS = {"parse": "Parsing failed", "semantic": "Semantic validation failed"}
+REJECTION_DIAGNOSTICS = {
+    "parse": "Parsing failed",
+    "semantic": "Semantic validation failed",
+    "codegen": "Code generation failed",
+}
+
+
+def rejection_diagnostic(name, stage):
+    if name in ("loop9for", "loop9while") and stage == "codegen":
+        return "ERROR: Loop nesting too deep"
+    return REJECTION_DIAGNOSTICS[stage]
 
 
 def host_arch():
@@ -73,7 +84,7 @@ def run_host_tests(cases=TEST_CASES):
                 results[path], messages[path] = "fail", f"{stage}: {exc}"
                 break
             if proc.returncode != 0:
-                diagnostic = REJECTION_DIAGNOSTICS.get(stage, "")
+                diagnostic = rejection_diagnostic(name, stage)
                 if expected == stage and proc.returncode == 1 and diagnostic and diagnostic in proc.stdout:
                     results[path], messages[path] = "expected_fail", f"rejected by {stage} as expected"
                 else:
@@ -146,7 +157,7 @@ def parse_zeal_test_results(log, cases=TEST_CASES):
                         problem = "execution result is outside the ZOS exit-byte range"
         if isinstance(expected, str):
             required_position = STAGES.index(expected)
-            diagnostic = REJECTION_DIAGNOSTICS[expected]
+            diagnostic = rejection_diagnostic(name, expected)
             prior_successes = successes[:required_position]
             seen_successes = [line for line in lines if line in successes[:3]]
             if not problem and failure == expected and diagnostic in lines and seen_successes == prior_successes and returned is None and position == required_position:
@@ -349,6 +360,10 @@ def target_run(args):
         if "TF-INSTALL-READY" not in log.splitlines():
             raise ValueError("Cannot access T:/lib. Use a TF-enabled ROM and the staged TF image.")
         results, messages = parse_zeal_test_results(log)
+        for name, expected in cases.items():
+            if isinstance(expected, str) and (work / f"host/tests/{name}.bin").exists():
+                results[f"tests/{name}.c"] = "fail"
+                messages[f"tests/{name}.c"] = "rejected build published a binary"
         print_results("ZOS assembly and execution", results, messages)
         example = log.partition("!!! Complete !!!")[2].replace("\r", "")
         golden = "Exec 'h:/examples/hexdump/hexdump.bin'\n5A 65 61 6C 0A\nReturned  $0"

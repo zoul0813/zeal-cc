@@ -282,23 +282,6 @@ static void codegen_build_scoped_label(const char* label, char* out, uint16_t ou
     out[pos] = '\0';
 }
 
-static void codegen_loop_push(char* break_label, char* continue_label) {
-    if (gen->loop_depth >= (uint8_t)DIM(gen->loop_break_labels)) {
-        cc_error("Loop nesting too deep");
-        return;
-    }
-    gen->loop_break_labels[gen->loop_depth] = break_label;
-    gen->loop_continue_labels[gen->loop_depth] = continue_label;
-    gen->loop_depth++;
-}
-
-static void codegen_loop_pop(void) {
-    if (gen->loop_depth == 0) return;
-    gen->loop_depth--;
-    gen->loop_break_labels[gen->loop_depth] = NULL;
-    gen->loop_continue_labels[gen->loop_depth] = NULL;
-}
-
 static char* codegen_loop_break_label(void) {
     if (gen->loop_depth == 0) return NULL;
     return gen->loop_break_labels[gen->loop_depth - 1];
@@ -1260,6 +1243,19 @@ if_cleanup:
     return err;
 }
 
+static cc_error_t codegen_loop_body(char* break_label, char* continue_label) {
+    if (gen->loop_depth >= DIM(gen->loop_break_labels)) {
+        cc_error("Loop nesting too deep");
+        return CC_ERROR_CODEGEN;
+    }
+    gen->loop_break_labels[gen->loop_depth] = break_label;
+    gen->loop_continue_labels[gen->loop_depth] = continue_label;
+    gen->loop_depth++;
+    cc_error_t err = codegen_read_and_stream_statement();
+    gen->loop_depth--;
+    return err;
+}
+
 static cc_error_t codegen_statement_while(uint8_t tag) {
     (void)tag;
     char* loop_label = codegen_new_label_persist();
@@ -1271,9 +1267,7 @@ static cc_error_t codegen_statement_while(uint8_t tag) {
         goto while_cleanup;
     }
     codegen_emit_jump(CG_STR_JP_Z, end_label);
-    codegen_loop_push(end_label, loop_label);
-    err = codegen_read_and_stream_statement();
-    codegen_loop_pop();
+    err = codegen_loop_body(end_label, loop_label);
     if (err != CC_OK) {
         goto while_cleanup;
     }
@@ -1320,9 +1314,7 @@ static cc_error_t codegen_statement_for(uint8_t tag) {
             goto for_cleanup;
         }
     }
-    codegen_loop_push(end_label, inc_label ? inc_label : loop_label);
-    err = codegen_read_and_stream_statement();
-    codegen_loop_pop();
+    err = codegen_loop_body(end_label, inc_label ? inc_label : loop_label);
     if (err != CC_OK) {
         goto for_cleanup;
     }
