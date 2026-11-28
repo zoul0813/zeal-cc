@@ -29,6 +29,11 @@
 - Source input is streaming only (512-byte buffer). No full-file loads.
 - File buffer is placed at 0xC300 (512 B).
 
+Codegen checks that scalar locals and parameters fit the Z80 IX displacement
+range, including both bytes of a word. Local arrays use 16-bit addressing.
+The signed frame-size field can represent up to 32767 bytes. Available stack
+space at runtime also depends on program size and active calls.
+
 ## Output
 - Assembly output is Z80 and intended for Zealasm.
 - The output uses `org 0x4000` and a minimal `crt0` stub.

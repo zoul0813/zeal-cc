@@ -32,6 +32,8 @@ TEST_CASES = {
     "exprwidth": 50, "callwidth": 47, "forward": 48,
     "zeroes": 49, "shortlogic": 51, "indirect": 53,
     "ptrstep": 54, "ptrarith": "semantic", "voidstep": "semantic",
+    "framefit": 55, "framelocal": "codegen", "frameparam": "codegen", "framewrap": "codegen",
+    "framearray": "codegen", "framefar": "codegen",
     "loop8": 52, "loop9for": "codegen", "loop9while": "codegen",
     "nested": 33, "truth": 41, "widen": 42,
 }
@@ -46,6 +48,8 @@ REJECTION_DIAGNOSTICS = {
 def rejection_diagnostic(name, stage):
     if name in ("loop9for", "loop9while") and stage == "codegen":
         return "ERROR: Loop nesting too deep"
+    if name in ("framelocal", "frameparam", "framewrap", "framearray", "framefar") and stage == "codegen":
+        return "ERROR: Stack frame offset out of range"
     return REJECTION_DIAGNOSTICS[stage]
 
 

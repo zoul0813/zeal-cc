@@ -369,26 +369,34 @@ static int16_t codegen_global_index(const char* name) {
     return -1;
 }
 
-static void codegen_record_local(const char* name, uint16_t size,
+static int8_t codegen_record_local(const char* name, uint32_t size,
                                  bool is_16bit, bool is_signed, bool is_pointer,
                                  bool is_array, uint8_t elem_size, bool elem_signed) {
-    if (!name) return;
-    if (codegen_local_index(name) >= 0) return;
-    if (gen->local_var_count < DIM(gen->locals)) {
-        codegen_local_t local;
-        local.name = name;
-        local.offset = gen->stack_offset;
-        local.elem_size = elem_size;
-        local.flags = 0;
-        if (is_16bit) local.flags |= CG_FLAG_IS_16;
-        if (is_signed) local.flags |= CG_FLAG_IS_SIGNED;
-        if (is_pointer) local.flags |= CG_FLAG_IS_POINTER;
-        if (is_array) local.flags |= CG_FLAG_IS_ARRAY;
-        if (elem_signed) local.flags |= CG_FLAG_ELEM_SIGNED;
-        mem_cpy(&gen->locals[gen->local_var_count], &local, sizeof(local));
-        gen->stack_offset += size;
-        gen->local_var_count++;
+    if (!name) return -1;
+    if (codegen_local_index(name) >= 0) return 0;
+    if (gen->local_var_count >= DIM(gen->locals)) {
+        cc_error("Too many local variables");
+        return -1;
     }
+    uint32_t end = (uint32_t)gen->stack_offset + size;
+    if (end > INT16_MAX || (!is_array && end > INT8_MAX + 1u)) {
+        cc_error("Stack frame offset out of range");
+        return -1;
+    }
+    codegen_local_t local;
+    local.name = name;
+    local.offset = gen->stack_offset;
+    local.elem_size = elem_size;
+    local.flags = 0;
+    if (is_16bit) local.flags |= CG_FLAG_IS_16;
+    if (is_signed) local.flags |= CG_FLAG_IS_SIGNED;
+    if (is_pointer) local.flags |= CG_FLAG_IS_POINTER;
+    if (is_array) local.flags |= CG_FLAG_IS_ARRAY;
+    if (elem_signed) local.flags |= CG_FLAG_ELEM_SIGNED;
+    mem_cpy(&gen->locals[gen->local_var_count], &local, sizeof(local));
+    gen->stack_offset = (int16_t)end;
+    gen->local_var_count++;
+    return 0;
 }
 
 static uint8_t codegen_param_offset(const char* name, int16_t* out_offset) {
@@ -1860,11 +1868,11 @@ static int8_t codegen_stream_collect_locals(void) {
                 is_signed = true;
             }
             bool is_16bit = codegen_stream_type_is_16bit(base, depth);
-            uint16_t size = 0;
+            uint32_t size = 0;
             bool elem_signed = is_signed;
             if (is_array) {
                 elem_size = codegen_type_size(base, depth);
-                size = (uint16_t)(elem_size * array_len);
+                size = (uint32_t)elem_size * array_len;
                 is_16bit = false;
             } else {
                 size = is_16bit ? 2u : 1u;
@@ -1872,8 +1880,8 @@ static int8_t codegen_stream_collect_locals(void) {
                     elem_size = codegen_pointer_elem_size(base, depth);
                 }
             }
-            codegen_record_local(name, size, is_16bit, is_signed, is_pointer,
-                                 is_array, elem_size, elem_signed);
+            if (codegen_record_local(name, size, is_16bit, is_signed, is_pointer,
+                                     is_array, elem_size, elem_signed) < 0) return -1;
             if (has_init) return ast_reader_skip_node();
             return 0;
         }
@@ -1995,8 +2003,13 @@ static cc_error_t codegen_stream_function(void) {
     if (codegen_stream_collect_locals() < 0) return CC_ERROR_CODEGEN;
 
     for (codegen_param_count_t i = 0; i < gen->param_count; i++) {
-        gen->params[i].offset =
-            (int16_t)(gen->stack_offset + 4 + (int16_t)(2 * i));
+        uint16_t offset = (uint16_t)gen->stack_offset + 4u + 2u * i;
+        uint8_t last_byte = (gen->params[i].flags & CG_FLAG_IS_16) ? 1 : 0;
+        if (offset + last_byte > INT8_MAX) {
+            cc_error("Stack frame offset out of range");
+            return CC_ERROR_CODEGEN;
+        }
+        gen->params[i].offset = (int16_t)offset;
     }
 
     gen->function_end_label = codegen_new_label_persist();
