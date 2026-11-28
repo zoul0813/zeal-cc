@@ -30,6 +30,7 @@ TEST_CASES = {
     "expr_stmt": 2, "precedence": 43,
     "product": 44, "index16": 45, "bigglobal": 46,
     "callwidth": 47, "forward": 48,
+    "zeroes": 49,
     "nested": 33, "truth": 41, "widen": 42,
 }
 STAGES = ("parse", "semantic", "codegen")

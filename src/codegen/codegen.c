@@ -2420,6 +2420,7 @@ static cc_error_t codegen_stream_global_var(void) {
         return CC_OK;
     }
 
+    bool is_16bit = codegen_stream_type_is_16bit(base, depth);
     if (is_pointer) {
         if (has_init) {
             uint8_t tag = 0;
@@ -2457,14 +2458,7 @@ static cc_error_t codegen_stream_global_var(void) {
                 ast_reader_skip_tag(tag);
             }
         }
-        codegen_emit(CG_STR_COLON);
-        codegen_emit(CG_STR_DW);
-        codegen_emit_hex(0);
-        return CC_OK;
-    }
-
-    bool is_16bit = codegen_stream_type_is_16bit(base, depth);
-    if (has_init) {
+    } else if (has_init) {
         uint8_t tag = 0;
         tag = ast_read_u8();
         if (tag == AST_TAG_CONSTANT) {
@@ -2484,6 +2478,7 @@ static cc_error_t codegen_stream_global_var(void) {
     codegen_emit(CG_STR_COLON);
     codegen_emit(is_16bit ? CG_STR_DW : CG_STR_DB);
     codegen_emit_hex(0);
+    codegen_emit(CG_STR_NL);
     return CC_OK;
 }
 
