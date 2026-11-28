@@ -2,16 +2,6 @@
 
 ; Multiply HL by DE (unsigned), result in HL
 __mul_hl_de:
-    ld a, h
-    or d
-    jr nz, __mul_hl_de_f
-    ld a, l
-    ld l, e
-    call __mul_a_l
-    ld l, a
-    ld h, 0
-    ret
-__mul_hl_de_f:
     ld b, h
     ld c, l
     ld hl, 0

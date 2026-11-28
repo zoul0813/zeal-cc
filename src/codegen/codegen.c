@@ -748,15 +748,13 @@ static cc_error_t codegen_emit_array_address(uint8_t* out_elem_size,
         }
     }
 
-    cc_error_t err = codegen_stream_expression_tag(index_tag);
+    cc_error_t err = codegen_stream_expression_expect(index_tag, true);
     if (err != CC_OK) return err;
-    codegen_result_to_a();
+    codegen_result_to_hl();
     if (elem_size == 2) {
-        codegen_emit("  add a, a\n");
+        codegen_emit("  add hl, hl\n");
     }
-    codegen_emit(
-        "  ld e, a\n"
-        "  ld d, 0\n");
+    codegen_emit("  ex de, hl\n");
 
     err = codegen_load_array_base_to_hl(base_string, base_name);
     if (err != CC_OK) return err;
