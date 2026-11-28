@@ -134,10 +134,15 @@ int8_t output_write(output_t handle, const char* data, uint16_t len) {
     if (!OUTPUT_VALID(handle) || !data) return -1;
     if (len == 0) return 0;
     zos_dev_t dev = (zos_dev_t)handle;
-    uint16_t write_size = len;
-    zos_err_t err = write(dev, data, &write_size);
-    if (err != ERR_SUCCESS || write_size != len) {
-        return -1;
+    /* ZOS requires each syscall buffer to lie within one 16 KiB virtual page. */
+    const uint16_t page_size = 0x4000u;
+    while (len) {
+        uint16_t available = page_size - ((uintptr_t)data & (page_size - 1u));
+        uint16_t chunk = len < available ? len : available;
+        uint16_t written = chunk;
+        if (write(dev, data, &written) != ERR_SUCCESS || written != chunk) return -1;
+        data += chunk;
+        len -= chunk;
     }
     return 0;
 }

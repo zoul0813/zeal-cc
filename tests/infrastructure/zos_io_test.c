@@ -8,6 +8,9 @@
 #include "../../src/target/zeal8bit/target_io.c"
 
 static int read_calls, close_calls, fail_read, fail_seek, fail_close, short_write;
+static const char* expected_write;
+static uint16_t total_written;
+static int write_calls;
 void* cc_malloc(size_t size) { return malloc(size); }
 void cc_free(void* ptr) { free(ptr); }
 void put_s(const char* text) { (void)text; }
@@ -26,8 +29,14 @@ zos_err_t read(zos_dev_t dev, void* buf, uint16_t* len) {
     return ERR_SUCCESS;
 }
 zos_err_t write(zos_dev_t dev, const void* buf, uint16_t* len) {
-    assert(dev == 0); (void)buf;
-    if (short_write) (*len)--;
+    assert(dev == 0);
+    assert(((uintptr_t)buf & 0x3fff) + *len <= 0x4000);
+    if (expected_write) {
+        assert(buf == expected_write + total_written);
+        total_written += *len;
+    }
+    write_calls++;
+    if (write_calls == short_write) (*len)--;
     return ERR_SUCCESS;
 }
 int main(void) {
@@ -54,8 +63,16 @@ int main(void) {
     output_t out = output_open("output");
     assert(out == 0 && OUTPUT_VALID(out));
     assert(output_write(out, "x", 1) == 0);
-    short_write = 1;
-    assert(output_write(out, "x", 1) < 0);
+    static char pages[3 * 0x4000];
+    const char* boundary = pages + (0x4000 - ((uintptr_t)pages & 0x3fff));
+    expected_write = boundary - 1;
+    write_calls = 0;
+    assert(output_write(out, expected_write, 0x4002) == 0);
+    assert(write_calls == 3 && total_written == 0x4002);
+    write_calls = total_written = 0;
+    short_write = 2;
+    assert(output_write(out, expected_write, 0x4002) < 0);
+    assert(write_calls == 2);
     fail_close = 1;
     assert(output_close(out) < 0);
     assert(close_calls == 3);
