@@ -56,8 +56,8 @@ typedef struct {
     codegen_param_count_t param_count;
     char* function_end_label;
     bool function_return_is_16;
-    uint16_t function_return_flags[64];
-    codegen_function_count_t function_count;
+    uint16_t wide_function_names[64];
+    codegen_function_count_t wide_function_count;
 
     codegen_global_t globals[64];
     codegen_global_count_t global_count;

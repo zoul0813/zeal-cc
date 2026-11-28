@@ -1572,29 +1572,10 @@ static bool codegen_stream_type_is_16bit(uint8_t base, uint8_t depth) {
 }
 
 static bool codegen_function_return_is_16bit(uint16_t name_index) {
-    for (codegen_function_count_t i = 0; i < gen->function_count; i++) {
-        uint16_t flags = gen->function_return_flags[i];
-        if ((uint16_t)(flags & 0x7FFFu) == name_index) {
-            return (flags & 0x8000u) != 0;
-        }
+    for (codegen_function_count_t i = 0; i < gen->wide_function_count; i++) {
+        if (gen->wide_function_names[i] == name_index) return true;
     }
     return false;
-}
-
-static void codegen_register_function_return(uint16_t name_index, bool is_16bit) {
-    for (codegen_function_count_t i = 0; i < gen->function_count; i++) {
-        if ((uint16_t)(gen->function_return_flags[i] & 0x7FFFu) == name_index) {
-            gen->function_return_flags[i] =
-                (uint16_t)((name_index & 0x7FFFu) | (is_16bit ? 0x8000u : 0));
-            return;
-        }
-    }
-    if (gen->function_count >= DIM(gen->function_return_flags)) {
-        return;
-    }
-    gen->function_return_flags[gen->function_count] =
-        (uint16_t)((name_index & 0x7FFFu) | (is_16bit ? 0x8000u : 0));
-    gen->function_count++;
 }
 
 static cc_error_t codegen_stream_expression_tag(uint8_t tag) {
@@ -1958,7 +1939,8 @@ logical_cleanup:
                     if (reader_seek(reader, arg_offsets[i]) < 0) return CC_ERROR_CODEGEN;
                     uint8_t arg_tag = 0;
                     arg_tag = ast_read_u8();
-                    cc_error_t err = codegen_stream_expression_tag(arg_tag);
+                    /* Every argument occupies a word on the guest stack. */
+                    cc_error_t err = codegen_stream_expression_expect(arg_tag, true);
                     if (err != CC_OK) return err;
                     /* If the expression left a 16-bit result in HL, push HL directly.
                        Otherwise widen A to HL and push as before. */
@@ -2253,7 +2235,6 @@ static cc_error_t codegen_stream_function(void) {
 
     gen->current_function_name = name;
     gen->function_return_is_16 = codegen_stream_type_is_16bit(base, depth);
-    codegen_register_function_return(name_index, gen->function_return_is_16);
 
     gen->local_var_count = 0;
     gen->param_count = 0;
@@ -2565,6 +2546,20 @@ cc_error_t codegen_generate_stream(void) {
                 }
             }
             if (has_init && ast_reader_skip_node() < 0) return CC_ERROR_CODEGEN;
+        } else if (tag == AST_TAG_FUNCTION) {
+            uint16_t name_index = ast_read_u16();
+            uint8_t base, depth;
+            uint16_t array_len;
+            if (ast_reader_read_type_info(&base, &depth, &array_len) < 0) return CC_ERROR_CODEGEN;
+            if (codegen_stream_type_is_16bit(base, depth)) {
+                if (gen->wide_function_count >= DIM(gen->wide_function_names)) return CC_ERROR_CODEGEN;
+                gen->wide_function_names[gen->wide_function_count++] = name_index;
+            }
+            uint8_t param_count = ast_read_u8();
+            for (uint8_t j = 0; j < param_count; j++) {
+                if (ast_reader_skip_node() < 0) return CC_ERROR_CODEGEN;
+            }
+            if (ast_reader_skip_node() < 0) return CC_ERROR_CODEGEN;
         } else {
             if (ast_reader_skip_tag(tag) < 0) return CC_ERROR_CODEGEN;
         }

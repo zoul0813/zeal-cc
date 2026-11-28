@@ -29,6 +29,7 @@ TEST_CASES = {
     "while": 0x0A, "zealos": 0xEA, "literals": 0xA7, "bad_literal": "parse",
     "expr_stmt": 2, "precedence": 43,
     "product": 44, "index16": 45, "bigglobal": 46,
+    "callwidth": 47, "forward": 48,
     "nested": 33, "truth": 41, "widen": 42,
 }
 STAGES = ("parse", "semantic", "codegen")
