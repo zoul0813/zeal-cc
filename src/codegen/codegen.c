@@ -2374,6 +2374,17 @@ static cc_error_t codegen_stream_function(void) {
     return CC_OK;
 }
 
+/* Zealasm requires each .ds byte count to fit in one byte. */
+static void codegen_emit_zero_fill(uint16_t size) {
+    while (size > 0) {
+        uint8_t chunk = size > 255u ? 255u : (uint8_t)size;
+        codegen_emit(CG_STR_DS);
+        codegen_emit_hex(chunk);
+        codegen_emit(CG_STR_NL);
+        size -= chunk;
+    }
+}
+
 static cc_error_t codegen_stream_global_var(void) {
     uint16_t name_index = 0;
     uint8_t has_init = 0;
@@ -2415,11 +2426,7 @@ static cc_error_t codegen_stream_global_var(void) {
                 }
                 codegen_emit_string_literal(init_str);
                 codegen_emit(".db 0\n");
-                if ((uint16_t)(len + 1u) < array_len) {
-                    codegen_emit(CG_STR_DS);
-                    codegen_emit_hex((uint16_t)(array_len - (uint16_t)(len + 1u)));
-                    codegen_emit(CG_STR_NL);
-                }
+                codegen_emit_zero_fill(array_len - (len + 1u));
                 return CC_OK;
             }
             if (ast_reader_skip_tag(tag) < 0) return CC_ERROR_CODEGEN;
@@ -2428,9 +2435,7 @@ static cc_error_t codegen_stream_global_var(void) {
 #endif
             return CC_ERROR_CODEGEN;
         }
-        codegen_emit(CG_STR_DS);
-        codegen_emit_hex((uint16_t)total_size);
-        codegen_emit(CG_STR_NL);
+        codegen_emit_zero_fill(total_size);
         return CC_OK;
     }
 
