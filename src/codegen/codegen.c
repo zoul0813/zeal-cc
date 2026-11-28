@@ -87,6 +87,15 @@ static void codegen_result_sign_extend_to_hl(void) {
     g_result_in_hl = true;
 }
 
+/* A byte-producing expression may feed a promoted operand or a word argument. */
+static void codegen_byte_result(bool is_signed) {
+    g_result_in_hl = false;
+    if (g_expect_result_in_hl) {
+        if (is_signed) codegen_result_sign_extend_to_hl();
+        else codegen_result_to_hl();
+    }
+}
+
 static void codegen_result_to_a(void) {
     if (!g_result_in_hl) {
         return;
@@ -579,32 +588,6 @@ static bool codegen_pointer_elem_signed_by_name(const char* name) {
 
 static const char* codegen_get_string_label(const char* value);
 
-static uint8_t codegen_peek_array_elem_size(void) {
-    uint8_t base_tag = 0;
-    uint8_t index_tag = 0;
-    uint8_t elem_size = 1;
-    base_tag = ast_read_u8();
-    if (base_tag == AST_TAG_STRING_LITERAL) {
-        const char* base_string = NULL;
-        if (codegen_stream_read_name(&base_string) < 0) return 0;
-    } else if (base_tag == AST_TAG_IDENTIFIER) {
-        const char* base_name = NULL;
-        if (codegen_stream_read_name(&base_name) < 0) return 0;
-        if (codegen_name_is_array(base_name)) {
-            elem_size = codegen_array_elem_size_by_name(base_name);
-        } else if (codegen_name_is_pointer(base_name)) {
-            elem_size = codegen_pointer_elem_size_by_name(base_name);
-        } else {
-            elem_size = 0;
-        }
-    } else {
-        if (ast_reader_skip_tag(base_tag) < 0) return 0;
-    }
-    index_tag = ast_read_u8();
-    if (ast_reader_skip_tag(index_tag) < 0) return 0;
-    return elem_size;
-}
-
 static cc_error_t codegen_emit_address_of_identifier(const char* name) {
     int16_t offset = 0;
     if (codegen_local_or_param_offset(name, &offset)) {
@@ -861,7 +844,6 @@ char* codegen_new_string_label(void) {
     return codegen_format_label(labels, &slot, 's', (uint16_t)gen->string_count);
 }
 
-static bool codegen_function_return_is_16bit(uint16_t name_index);
 
 static bool codegen_op_is_compare(uint8_t op) {
     return op == OP_EQ || op == OP_NE || op == OP_LT ||
@@ -1050,98 +1032,6 @@ static cc_error_t codegen_emit_binary_op_hl(uint8_t op, uint8_t left_tag, bool o
     return CC_OK;
 }
 
-static cc_error_t codegen_emit_binary_op_a(uint8_t op, uint8_t left_tag) {
-    cc_error_t err = codegen_stream_expression_tag(left_tag);
-    if (err != CC_OK) return err;
-    codegen_emit(CG_STR_PUSH_AF);
-    uint8_t right_tag = 0;
-    right_tag = ast_read_u8();
-    err = codegen_stream_expression_tag(right_tag);
-    if (err != CC_OK) return err;
-    codegen_emit(CG_STR_LD_L_A_POP_AF);
-    if (codegen_op_is_compare(op)) {
-        static const compare_entry_t compare8_table[] = {
-            { OP_EQ, "  cp l\n", CG_STR_JR_Z,  NULL },
-            { OP_NE, "  cp l\n", CG_STR_JR_NZ, NULL },
-            { OP_LT, "  cp l\n", CG_STR_JR_C,  NULL },
-            { OP_LE, "  sub l\n", CG_STR_JR_Z, CG_STR_JR_C },
-            { OP_GE, "  cp l\n", CG_STR_JR_NC, NULL },
-        };
-        if (codegen_emit_compare_table(op, compare8_table, (uint8_t)DIM(compare8_table), false)) {
-            g_result_in_hl = false;
-            return CC_OK;
-        }
-        if (op == OP_GT) {
-            codegen_emit("  sub l\n");
-            codegen_emit_compare(CG_STR_JR_Z, CG_STR_JR_C, false, false);
-            g_result_in_hl = false;
-            return CC_OK;
-        }
-        return CC_ERROR_CODEGEN;
-    }
-    if (op == OP_AND || op == OP_OR || op == OP_XOR) {
-        if (op == OP_AND) {
-            codegen_emit("  and l\n");
-        } else if (op == OP_OR) {
-            codegen_emit("  or l\n");
-        } else {
-            codegen_emit(
-                "  ld b, a\n"
-                "  or l\n"
-                "  ld c, a\n"
-                "  ld a, b\n"
-                "  and l\n"
-                "  cpl\n"
-                "  and c\n");
-        }
-        g_result_in_hl = false;
-        return CC_OK;
-    }
-    if (op == OP_SHL || op == OP_SHR) {
-        char* loop_label = codegen_new_label();
-        char* zero_label = codegen_new_label();
-        char* end_label = codegen_new_label();
-        codegen_emit(
-            "  ld b, l\n"
-            "  ld c, a\n"
-            "  ld a, b\n"
-            "  or a\n");
-        codegen_emit_jump(CG_STR_JR_Z, zero_label);
-        codegen_emit("  ld a, c\n");
-        codegen_emit_label(loop_label);
-        if (op == OP_SHL) {
-            codegen_emit("  add a, a\n");
-        } else {
-            codegen_emit(
-                "  or a\n"
-                "  rra\n");
-        }
-        codegen_emit("  djnz ");
-        codegen_emit_label_name(loop_label);
-        codegen_emit(CG_STR_NL);
-        codegen_emit_jump(CG_STR_JR, end_label);
-        codegen_emit_label(zero_label);
-        codegen_emit("  ld a, c\n");
-        codegen_emit_label(end_label);
-        g_result_in_hl = false;
-        return CC_OK;
-    }
-    {
-        static const op_emit_entry_t op8_table[] = {
-            { OP_ADD, "  add a, l\n" },
-            { OP_SUB, "  sub l\n" },
-            { OP_MUL, "  call __mul_a_l\n" },
-            { OP_DIV, "  call __div_a_l\n" },
-            { OP_MOD, "  call __mod_a_l\n" },
-        };
-        if (!codegen_emit_op_table(op, op8_table, (uint8_t)DIM(op8_table))) {
-            return CC_ERROR_CODEGEN;
-        }
-    }
-    g_result_in_hl = false;
-    return CC_OK;
-}
-
 static cc_error_t codegen_read_and_stream_statement(void) {
     uint8_t tag = 0;
     tag = ast_read_u8();
@@ -1321,6 +1211,7 @@ static cc_error_t codegen_statement_var_decl(uint8_t tag) {
             codegen_result_to_hl();
             return codegen_store_pointer_from_hl(name);
         } else {
+            codegen_result_to_a();
             return codegen_store_a_to_identifier(name);
         }
     }
@@ -1473,107 +1364,15 @@ for_cleanup:
     return err;
 }
 
-static bool codegen_expression_is_16bit_at(uint8_t tag) {
-    switch (tag) {
-        case AST_TAG_CONSTANT: {
-            int16_t value = 0;
-            value = ast_read_i16();
-            return value < 0 || value > 0xFF;
-        }
-        case AST_TAG_IDENTIFIER: {
-            const char* name = NULL;
-            if (codegen_stream_read_name(&name) < 0) return false;
-            return codegen_name_is_16(name) || codegen_name_is_array(name);
-        }
-        case AST_TAG_UNARY_OP: {
-            uint8_t op = 0;
-            uint8_t child_tag = 0;
-            op = ast_read_u8();
-            child_tag = ast_read_u8();
-            if (op == OP_DEREF) {
-                if (ast_reader_skip_tag(child_tag) < 0) return false;
-                return false;
-            }
-            if (op == OP_ADDR) {
-                if (ast_reader_skip_tag(child_tag) < 0) return false;
-                return true;
-            }
-            {
-                bool child_is_16 = codegen_expression_is_16bit_at(child_tag);
-                if (op == OP_LNOT) {
-                    return false;
-                }
-                return child_is_16;
-            }
-        }
-        case AST_TAG_BINARY_OP: {
-            uint8_t op = 0;
-            uint8_t left_tag = 0;
-            uint8_t right_tag = 0;
-            op = ast_read_u8();
-            left_tag = ast_read_u8();
-            bool left_is_16 = codegen_expression_is_16bit_at(left_tag);
-            right_tag = ast_read_u8();
-            bool right_is_16 = codegen_expression_is_16bit_at(right_tag);
-            if (codegen_op_is_compare(op) || op == OP_LAND || op == OP_LOR) {
-                return false;
-            }
-            return left_is_16 || right_is_16;
-        }
-        case AST_TAG_CALL: {
-            uint16_t name_index = 0;
-            uint8_t arg_count = 0;
-            name_index = ast_read_u16();
-            arg_count = ast_read_u8();
-            for (uint8_t i = 0; i < arg_count; i++) {
-                uint8_t arg_tag = 0;
-                arg_tag = ast_read_u8();
-                if (ast_reader_skip_tag(arg_tag) < 0) return false;
-            }
-            return codegen_function_return_is_16bit(name_index);
-        }
-        case AST_TAG_ARRAY_ACCESS: {
-            uint8_t elem_size = codegen_peek_array_elem_size();
-            return elem_size == 2;
-        }
-        case AST_TAG_ASSIGN: {
-            uint8_t ltag = 0;
-            uint8_t rtag = 0;
-            bool lvalue_is_16 = false;
-            ltag = ast_read_u8();
-            if (ltag == AST_TAG_ARRAY_ACCESS) {
-                uint8_t elem_size = codegen_peek_array_elem_size();
-                lvalue_is_16 = elem_size == 2;
-            } else if (ltag == AST_TAG_IDENTIFIER) {
-                const char* lvalue_name = NULL;
-                if (codegen_stream_read_name(&lvalue_name) < 0) return false;
-                lvalue_is_16 = codegen_name_is_16(lvalue_name);
-            } else {
-                if (ast_reader_skip_tag(ltag) < 0) return false;
-            }
-            rtag = ast_read_u8();
-            if (ast_reader_skip_tag(rtag) < 0) return false;
-            return lvalue_is_16;
-        }
-        case AST_TAG_STRING_LITERAL: {
-            (void)ast_read_u16();
-            return true;
-        }
-        default:
-            if (ast_reader_skip_tag(tag) < 0) return false;
-            return false;
-    }
-}
-
 static bool codegen_stream_type_is_16bit(uint8_t base, uint8_t depth) {
     base = codegen_base_type(base);
     if (depth > 0) return true;
     return base == AST_BASE_INT;
 }
 
-static bool codegen_function_return_is_16bit(uint16_t name_index) {
-    for (codegen_function_count_t i = 0; i < gen->wide_function_count; i++) {
-        if (gen->wide_function_names[i] == name_index) return true;
+static uint8_t codegen_function_return_flags(uint16_t name_index) {
+    for (codegen_function_count_t i = 0; i < gen->function_count; i++) {
+        if (gen->functions[i].name_index == name_index) return gen->functions[i].return_flags;
     }
     return false;
 }
@@ -1626,16 +1425,7 @@ static cc_error_t codegen_stream_expression_tag(uint8_t tag) {
                     codegen_emit_mangled_var(name);
                     codegen_emit(CG_STR_RPAREN_NL);
                 }
-                g_result_in_hl = false;
-                if (g_expect_result_in_hl) {
-                    if (is_signed) {
-                        codegen_result_sign_extend_to_hl();
-                    } else {
-                        codegen_emit(CG_STR_LD_L_A_H_ZERO);
-                    }
-                }
-                /* result stays in A when not widened */
-                g_result_in_hl = g_expect_result_in_hl;
+                codegen_byte_result(is_signed);
             }
             return CC_OK;
         }
@@ -1651,7 +1441,8 @@ static cc_error_t codegen_stream_expression_tag(uint8_t tag) {
                     cc_error_t err = codegen_load_pointer_to_hl(name);
                     if (err != CC_OK) return err;
                     codegen_emit(CG_STR_LD_A_HL);
-                    g_result_in_hl = false;
+                    codegen_byte_result(codegen_pointer_elem_size_by_name(name) == 1 &&
+                                        codegen_pointer_elem_signed_by_name(name));
                     return CC_OK;
                 }
                 ast_reader_skip_tag(child_tag);
@@ -1790,54 +1581,22 @@ static cc_error_t codegen_stream_expression_tag(uint8_t tag) {
                 return CC_ERROR_CODEGEN;
             }
             if (op == OP_NEG || op == OP_LNOT || op == OP_NOT) {
-                cc_error_t err = codegen_stream_expression_expect(child_tag, g_expect_result_in_hl);
+                cc_error_t err = codegen_stream_expression_expect(child_tag, true);
                 if (err != CC_OK) return err;
-                if (op == OP_NEG) {
-                    if (g_result_in_hl) {
-                        codegen_emit(
-                            "  ld a, h\n"
-                            "  cpl\n"
-                            "  ld h, a\n"
-                            "  ld a, l\n"
-                            "  cpl\n"
-                            "  ld l, a\n"
-                            "  inc hl\n");
-                    } else {
-                        codegen_emit("  neg\n");
-                    }
-                    if (g_expect_result_in_hl && !g_result_in_hl) {
-                        codegen_result_to_hl();
-                    } else if (!g_expect_result_in_hl && g_result_in_hl) {
-                        codegen_result_to_a();
-                    }
-                    return CC_OK;
-                }
-                if (op == OP_NOT) {
-                    if (g_result_in_hl) {
-                        codegen_emit(
-                            "  ld a, h\n"
-                            "  cpl\n"
-                            "  ld h, a\n"
-                            "  ld a, l\n"
-                            "  cpl\n"
-                            "  ld l, a\n");
-                    } else {
-                        codegen_emit("  cpl\n");
-                    }
-                    if (g_expect_result_in_hl && !g_result_in_hl) {
-                        codegen_result_to_hl();
-                    } else if (!g_expect_result_in_hl && g_result_in_hl) {
-                        codegen_result_to_a();
-                    }
-                    return CC_OK;
-                }
-                if (g_result_in_hl) {
+                codegen_result_to_hl();
+                if (op == OP_NEG || op == OP_NOT) {
                     codegen_emit(
                         "  ld a, h\n"
-                        "  or l\n");
-                } else {
-                    codegen_emit(CG_STR_OR_A);
+                        "  cpl\n"
+                        "  ld h, a\n"
+                        "  ld a, l\n"
+                        "  cpl\n"
+                        "  ld l, a\n");
+                    if (op == OP_NEG) codegen_emit("  inc hl\n");
+                    if (!g_expect_result_in_hl) codegen_result_to_a();
+                    return CC_OK;
                 }
+                codegen_emit("  ld a, h\n  or l\n");
                 codegen_emit_compare(CG_STR_JR_Z, NULL, g_expect_result_in_hl, true);
                 g_result_in_hl = g_expect_result_in_hl;
                 return CC_OK;
@@ -1895,23 +1654,10 @@ logical_cleanup:
                 if (end_label) cc_free(end_label);
                 return err;
             }
-            bool is_compare = codegen_op_is_compare(op);
-            bool force_16bit_compare = false;
-            if (is_compare && !g_expect_result_in_hl) {
-                uint32_t expr_pos = reader_tell(reader);
-                bool left_is_16 = codegen_expression_is_16bit_at(left_tag);
-                uint8_t right_tag_peek = 0;
-                right_tag_peek = ast_read_u8();
-                bool right_is_16 = codegen_expression_is_16bit_at(right_tag_peek);
-                if (reader_seek(reader, expr_pos) < 0) return CC_ERROR_CODEGEN;
-                force_16bit_compare = left_is_16 || right_is_16;
-            }
-            if (g_expect_result_in_hl || (is_compare && force_16bit_compare)) {
-                bool output_in_hl = g_expect_result_in_hl;
-                return codegen_emit_binary_op_hl(op, left_tag, output_in_hl);
-            } else {
-                return codegen_emit_binary_op_a(op, left_tag);
-            }
+            /* Integer promotion happens before any conversion to the destination. */
+            cc_error_t err = codegen_emit_binary_op_hl(op, left_tag, g_expect_result_in_hl);
+            if (err == CC_OK && !g_expect_result_in_hl) codegen_result_to_a();
+            return err;
         }
         case AST_TAG_CALL: {
             uint16_t name_index = 0;
@@ -1958,9 +1704,12 @@ logical_cleanup:
                     codegen_emit(CG_STR_POP_BC);
                 }
             }
-            g_result_in_hl = codegen_function_return_is_16bit(name_index);
-            if (g_result_in_hl && !g_expect_result_in_hl) {
-                codegen_result_to_a();
+            uint8_t flags = codegen_function_return_flags(name_index);
+            if (flags & CG_FLAG_IS_16) {
+                g_result_in_hl = true;
+                if (!g_expect_result_in_hl) codegen_result_to_a();
+            } else {
+                codegen_byte_result((flags & CG_FLAG_IS_SIGNED) != 0);
             }
             return CC_OK;
         }
@@ -2004,7 +1753,8 @@ logical_cleanup:
             ltag = ast_read_u8();
             if (ltag == AST_TAG_ARRAY_ACCESS) {
                 uint8_t elem_size = 0;
-                cc_error_t err = codegen_emit_array_address(&elem_size, NULL);
+                bool elem_signed = false;
+                cc_error_t err = codegen_emit_array_address(&elem_size, &elem_signed);
                 if (err != CC_OK) return err;
                 rtag = ast_read_u8();
                 codegen_emit(CG_STR_PUSH_HL);
@@ -2025,6 +1775,7 @@ logical_cleanup:
                 } else {
                     codegen_result_to_a();
                     codegen_emit("  ld (de), a\n");
+                    codegen_byte_result(elem_signed);
                 }
                 return CC_OK;
             }
@@ -2071,11 +1822,14 @@ logical_cleanup:
             }
 
             if (lvalue_deref && lvalue_name) {
-                cc_error_t err = codegen_stream_expression_tag(rtag);
+                cc_error_t err = codegen_stream_expression_expect(rtag, false);
                 if (err != CC_OK) return err;
+                codegen_result_to_a();
                 err = codegen_load_pointer_to_hl(lvalue_name);
                 if (err != CC_OK) return err;
                 codegen_emit(CG_STR_LD_HL_A);
+                codegen_byte_result(codegen_pointer_elem_size_by_name(lvalue_name) == 1 &&
+                                    codegen_pointer_elem_signed_by_name(lvalue_name));
                 return CC_OK;
             }
 
@@ -2103,7 +1857,10 @@ logical_cleanup:
                     codegen_result_to_hl();
                     return codegen_store_pointer_from_hl(lvalue_name);
                 }
-                return codegen_store_a_to_identifier(lvalue_name);
+                codegen_result_to_a();
+                err = codegen_store_a_to_identifier(lvalue_name);
+                if (err == CC_OK) codegen_byte_result(codegen_name_is_signed(lvalue_name));
+                return err;
             }
             return CC_OK;
         }
@@ -2546,9 +2303,12 @@ cc_error_t codegen_generate_stream(void) {
             uint8_t base, depth;
             uint16_t array_len;
             if (ast_reader_read_type_info(&base, &depth, &array_len) < 0) return CC_ERROR_CODEGEN;
-            if (codegen_stream_type_is_16bit(base, depth)) {
-                if (gen->wide_function_count >= DIM(gen->wide_function_names)) return CC_ERROR_CODEGEN;
-                gen->wide_function_names[gen->wide_function_count++] = name_index;
+            if (gen->function_count >= DIM(gen->functions)) return CC_ERROR_CODEGEN;
+            codegen_function_t* fn = &gen->functions[gen->function_count++];
+            fn->name_index = name_index;
+            fn->return_flags = codegen_stream_type_is_16bit(base, depth) ? CG_FLAG_IS_16 : 0;
+            if (codegen_base_type(base) == AST_BASE_CHAR && !codegen_base_is_unsigned(base)) {
+                fn->return_flags |= CG_FLAG_IS_SIGNED;
             }
             uint8_t param_count = ast_read_u8();
             for (uint8_t j = 0; j < param_count; j++) {

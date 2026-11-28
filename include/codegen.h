@@ -41,6 +41,11 @@ typedef struct {
     uint8_t flags;
 } codegen_global_t;
 
+typedef struct {
+    uint16_t name_index;
+    uint8_t return_flags;
+} codegen_function_t;
+
 /* Code generator structure */
 typedef struct {
     output_t output_handle;
@@ -56,8 +61,8 @@ typedef struct {
     codegen_param_count_t param_count;
     char* function_end_label;
     bool function_return_is_16;
-    uint16_t wide_function_names[64];
-    codegen_function_count_t wide_function_count;
+    codegen_function_t functions[64];
+    codegen_function_count_t function_count;
 
     codegen_global_t globals[64];
     codegen_global_count_t global_count;

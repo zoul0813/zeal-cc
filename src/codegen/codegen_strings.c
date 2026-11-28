@@ -1,7 +1,6 @@
 #include "codegen_strings.h"
 
 const char CG_STR_NL[] = "\n";
-const char CG_STR_OR_A[] = "  or a\n";
 const char CG_STR_LD_A[] = "  ld a, ";
 const char CG_STR_LD_A_ZERO[] = "  ld a, 0\n";
 const char CG_STR_LD_A_ONE[] = "  ld a, 1\n";
@@ -14,7 +13,6 @@ const char CG_STR_LD_A_LPAREN[] = "  ld a, (";
 const char CG_STR_LD_A_L[] = "  ld a, l\n";
 const char CG_STR_LD_HL_PAREN[] = "  ld hl, (";
 const char CG_STR_LD_L_A_H_ZERO_PUSH_HL[] = "  ld l, a\n  ld h, 0\n  push hl\n";
-const char CG_STR_LD_L_A_POP_AF[] = "  ld l, a\n  pop af\n";
 const char CG_STR_LD_A_HL[] = "  ld a, (hl)\n";
 const char CG_STR_LD_HL_A[] = "  ld (hl), a\n";
 const char CG_STR_LD_A_IX_PREFIX[] = "  ld a, (ix";

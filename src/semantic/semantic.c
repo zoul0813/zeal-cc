@@ -157,22 +157,15 @@ static semantic_type_t semantic_type_decay_array(semantic_type_t type) {
     return type;
 }
 
+static uint8_t semantic_promoted_base(const semantic_type_t* type) {
+    return semantic_type_base_kind(type) == AST_BASE_INT ? type->base : AST_BASE_INT;
+}
+
 static semantic_type_t semantic_type_numeric_result(const semantic_type_t* left,
                                                     const semantic_type_t* right) {
     semantic_type_t out;
-    out = semantic_type_make(AST_BASE_INT, 0, 0);
-    uint8_t left_kind = semantic_type_base_kind(left);
-    uint8_t right_kind = semantic_type_base_kind(right);
-    uint8_t left_unsigned = left && (left->base & AST_BASE_FLAG_UNSIGNED);
-    uint8_t right_unsigned = right && (right->base & AST_BASE_FLAG_UNSIGNED);
-    if (left_kind == AST_BASE_CHAR && right_kind == AST_BASE_CHAR) {
-        out.base = AST_BASE_CHAR;
-    } else {
-        out.base = AST_BASE_INT;
-    }
-    if (left_unsigned || right_unsigned) {
-        out.base |= AST_BASE_FLAG_UNSIGNED;
-    }
+    uint8_t base = semantic_promoted_base(left) | semantic_promoted_base(right);
+    out = semantic_type_make(base, 0, 0);
     return out;
 }
 
@@ -841,7 +834,10 @@ static int8_t semantic_check_tag_with_lvalue(
                     log_error(SEM_ERR_TYPE_MISMATCH);
                     return -1;
                 }
-                if (out_type) *out_type = child_type;
+                if (out_type) {
+                    *out_type = child_type;
+                    out_type->base = semantic_promoted_base(&child_type);
+                }
                 return 0;
             }
             if (op == OP_LNOT) {
