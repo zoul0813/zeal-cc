@@ -14,7 +14,6 @@ const char CG_STR_LD_A_L[] = "  ld a, l\n";
 const char CG_STR_LD_HL_PAREN[] = "  ld hl, (";
 const char CG_STR_LD_L_A_H_ZERO_PUSH_HL[] = "  ld l, a\n  ld h, 0\n  push hl\n";
 const char CG_STR_LD_A_HL[] = "  ld a, (hl)\n";
-const char CG_STR_LD_HL_A[] = "  ld (hl), a\n";
 const char CG_STR_LD_A_IX_PREFIX[] = "  ld a, (ix";
 const char CG_STR_LD_IX_PREFIX[] = "  ld (ix";
 const char CG_STR_ADD_HL_DE[] = "  add hl, de\n";
@@ -44,7 +43,7 @@ const char CG_STR_JR_Z[] = "  jr z, ";
 const char CG_STR_JR_NZ[] = "  jr nz, ";
 const char CG_STR_JR_C[] = "  jr c, ";
 const char CG_STR_JR_NC[] = "  jr nc, ";
-const char CG_STR_OR_A_JP_Z[] = "  or a\n  jp z, ";
+const char CG_STR_JP_Z[] = "  jp z, ";
 
 const char CG_MSG_FAILED_READ_AST_HEADER[] = "Failed to read AST header\n";
 const char CG_MSG_FAILED_READ_AST_STRING_TABLE[] = "Failed to read AST string table\n";

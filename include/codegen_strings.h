@@ -32,7 +32,6 @@ extern const char CG_STR_DW[];
 extern const char CG_STR_DM[];
 extern const char CG_STR_DS[];
 extern const char CG_STR_LD_A_HL[];
-extern const char CG_STR_LD_HL_A[];
 extern const char CG_STR_LD_A_IX_PREFIX[];
 extern const char CG_STR_LD_IX_PREFIX[];
 extern const char CG_STR_OR_A_SBC_HL_DE[];
@@ -45,7 +44,7 @@ extern const char CG_STR_JR_Z[];
 extern const char CG_STR_JR_NZ[];
 extern const char CG_STR_JR_C[];
 extern const char CG_STR_JR_NC[];
-extern const char CG_STR_OR_A_JP_Z[];
+extern const char CG_STR_JP_Z[];
 
 extern const char CG_MSG_FAILED_READ_AST_HEADER[];
 extern const char CG_MSG_FAILED_READ_AST_STRING_TABLE[];
