@@ -543,7 +543,8 @@ static ast_node_t* parse_unary(void);
 static ast_node_t* parse_factor(void);
 static ast_node_t* parse_term(void);
 static ast_node_t* parse_shift(void);
-static ast_node_t* parse_comparison(void);
+static ast_node_t* parse_relational(void);
+static ast_node_t* parse_equality(void);
 static ast_node_t* parse_bitwise_and(void);
 static ast_node_t* parse_bitwise_xor(void);
 static ast_node_t* parse_bitwise_or(void);
@@ -668,17 +669,23 @@ static ast_node_t* parse_shift(void) {
                              (uint8_t)(sizeof(ops) / sizeof(ops[0])));
 }
 
-/* Comparison operators: ==, !=, <, >, <=, >= */
-static ast_node_t* parse_comparison(void) {
+static ast_node_t* parse_relational(void) {
     static const binop_map_t ops[] = {
         { TOK_LT, OP_LT },
         { TOK_GT, OP_GT },
         { TOK_LE, OP_LE },
         { TOK_GE, OP_GE },
+    };
+    return parse_binary_left(parse_shift, ops,
+                             (uint8_t)(sizeof(ops) / sizeof(ops[0])));
+}
+
+static ast_node_t* parse_equality(void) {
+    static const binop_map_t ops[] = {
         { TOK_EQ, OP_EQ },
         { TOK_NE, OP_NE },
     };
-    return parse_binary_left(parse_shift, ops,
+    return parse_binary_left(parse_relational, ops,
                              (uint8_t)(sizeof(ops) / sizeof(ops[0])));
 }
 
@@ -687,7 +694,7 @@ static ast_node_t* parse_bitwise_and(void) {
     static const binop_map_t ops[] = {
         { TOK_AMPERSAND, OP_AND },
     };
-    return parse_binary_left(parse_comparison, ops,
+    return parse_binary_left(parse_equality, ops,
                              (uint8_t)(sizeof(ops) / sizeof(ops[0])));
 }
 

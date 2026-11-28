@@ -2147,8 +2147,6 @@ static cc_error_t codegen_stream_statement_tag(uint8_t tag) {
         { AST_TAG_IF_STMT, codegen_statement_if },
         { AST_TAG_WHILE_STMT, codegen_statement_while },
         { AST_TAG_FOR_STMT, codegen_statement_for },
-        { AST_TAG_ASSIGN, codegen_stream_expression_tag },
-        { AST_TAG_CALL, codegen_stream_expression_tag },
     };
     uint8_t count = (uint8_t)DIM(handlers);
     for (uint8_t i = 0; i < count; i++) {
@@ -2156,7 +2154,7 @@ static cc_error_t codegen_stream_statement_tag(uint8_t tag) {
             return handlers[i].handler(tag);
         }
     }
-    return CC_OK;
+    return codegen_stream_expression_tag(tag);
 }
 
 static int8_t codegen_stream_collect_locals(void) {

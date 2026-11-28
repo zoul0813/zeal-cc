@@ -27,6 +27,7 @@ TEST_CASES = {
     "simple_return": 0x0C, "return16": 0xEF, "struct": "parse", "signs": 0xEE,
     "semantic": "semantic", "ternary": "parse", "unary": 0xAA,
     "while": 0x0A, "zealos": 0xEA, "literals": 0xA7, "bad_literal": "parse",
+    "expr_stmt": 2, "precedence": 43,
     "nested": 33, "truth": 41, "widen": 42,
 }
 STAGES = ("parse", "semantic", "codegen")
