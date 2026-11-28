@@ -531,16 +531,16 @@ static bool codegen_array_elem_signed_by_name(const char* name) {
 
 static uint8_t codegen_pointer_elem_size_by_name(const char* name) {
     int16_t idx = codegen_local_index(name);
-    if (idx >= 0 && (gen->locals[idx].flags & CG_FLAG_IS_POINTER)) {
-        return gen->locals[idx].elem_size;
+    if (idx >= 0) {
+        return (gen->locals[idx].flags & CG_FLAG_IS_POINTER) ? gen->locals[idx].elem_size : 0;
     }
     idx = codegen_param_index(name);
-    if (idx >= 0 && (gen->params[idx].flags & CG_FLAG_IS_POINTER)) {
-        return gen->params[idx].elem_size;
+    if (idx >= 0) {
+        return (gen->params[idx].flags & CG_FLAG_IS_POINTER) ? gen->params[idx].elem_size : 0;
     }
     idx = codegen_global_index(name);
-    if (idx >= 0 && (gen->globals[idx].flags & CG_FLAG_IS_POINTER)) {
-        return gen->globals[idx].elem_size;
+    if (idx >= 0) {
+        return (gen->globals[idx].flags & CG_FLAG_IS_POINTER) ? gen->globals[idx].elem_size : 0;
     }
     return 0;
 }
@@ -1486,7 +1486,9 @@ static cc_error_t codegen_stream_expression_tag(uint8_t tag) {
                         if (is_post) {
                             codegen_emit(CG_STR_PUSH_HL);
                         }
-                        codegen_emit(is_inc ? "  inc hl\n" : "  dec hl\n");
+                        const char* step = is_inc ? "  inc hl\n" : "  dec hl\n";
+                        codegen_emit(step);
+                        if (codegen_pointer_elem_size_by_name(name) == 2) codegen_emit(step);
                         err = codegen_store_pointer_from_hl(name);
                         if (err != CC_OK) return err;
                         if (is_post) {

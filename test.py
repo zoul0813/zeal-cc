@@ -31,6 +31,7 @@ TEST_CASES = {
     "product": 44, "index16": 45, "bigglobal": 46,
     "exprwidth": 50, "callwidth": 47, "forward": 48,
     "zeroes": 49, "shortlogic": 51, "indirect": 53,
+    "ptrstep": 54, "ptrarith": "semantic", "voidstep": "semantic",
     "loop8": 52, "loop9for": "codegen", "loop9while": "codegen",
     "nested": 33, "truth": 41, "widen": 42,
 }

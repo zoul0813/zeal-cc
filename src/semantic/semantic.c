@@ -709,23 +709,7 @@ static int8_t semantic_check_tag_with_lvalue(
                 uint8_t left_pointer = semantic_type_is_pointer(&left_type);
                 uint8_t right_pointer = semantic_type_is_pointer(&right_type);
 
-                if (op == OP_ADD || op == OP_SUB) {
-                    if (left_pointer && right_numeric) {
-                        if (out_type) *out_type = left_type;
-                        return 0;
-                    }
-                    if (op == OP_ADD && right_pointer && left_numeric) {
-                        if (out_type) *out_type = right_type;
-                        return 0;
-                    }
-                    if (left_numeric && right_numeric) {
-                        if (out_type) *out_type = semantic_type_numeric_result(&left_type, &right_type);
-                        return 0;
-                    }
-                    log_error(SEM_ERR_TYPE_MISMATCH);
-                    return -1;
-                }
-                if (op == OP_MUL || op == OP_DIV || op == OP_MOD ||
+                if (op == OP_ADD || op == OP_SUB || op == OP_MUL || op == OP_DIV || op == OP_MOD ||
                     op == OP_AND || op == OP_OR || op == OP_XOR ||
                     op == OP_SHL || op == OP_SHR) {
                     if (!left_numeric || !right_numeric) {
@@ -792,6 +776,10 @@ static int8_t semantic_check_tag_with_lvalue(
                 if (!child_lvalue || semantic_type_is_array(&child_raw) ||
                     !semantic_type_is_scalar(&child_type)) {
                     log_error(SEM_ERR_EXPECT_LVALUE);
+                    return -1;
+                }
+                if (child_type.depth == 1 && semantic_type_base_kind(&child_type) == AST_BASE_VOID) {
+                    log_error(SEM_ERR_TYPE_MISMATCH);
                     return -1;
                 }
                 if (out_type) *out_type = child_type;
