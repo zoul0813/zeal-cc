@@ -29,7 +29,6 @@ static cc_error_t codegen_stream_expression_expect(uint8_t tag, bool expect_hl);
 static cc_error_t codegen_stream_statement_tag(uint8_t tag);
 static cc_error_t codegen_layout_statement(uint8_t tag);
 static cc_error_t codegen_stream_function(void);
-static cc_error_t codegen_stream_global_var(void);
 static void codegen_emit_ix_offset(int16_t offset);
 static void codegen_emit_hex(uint16_t value);
 static bool codegen_stream_type_is_16bit(uint8_t base, uint8_t depth);
@@ -260,7 +259,7 @@ static int8_t codegen_stream_read_name( const char** value) {
 static int16_t codegen_global_index(const char* name) {
     if (!name) return -1;
     for (codegen_global_count_t i = 0; i < gen->global_count; i++) {
-        if (gen->globals[i].name == name || codegen_names_equal(gen->globals[i].name, name)) {
+        if (gen->globals[i].variable.name == name || codegen_names_equal(gen->globals[i].variable.name, name)) {
             return (int16_t)i;
         }
     }
@@ -321,7 +320,7 @@ static const codegen_variable_t* codegen_variable(const char* name) {
     const codegen_variable_t* var = codegen_frame_variable(name);
     if (var) return var;
     int16_t index = codegen_global_index(name);
-    return index >= 0 ? &gen->globals[index] : NULL;
+    return index >= 0 ? &gen->globals[index].variable : NULL;
 }
 
 static bool codegen_local_or_param_offset(const char* name, int16_t* offset) {
@@ -547,6 +546,7 @@ static const char* codegen_get_string_label(const char* value) {
         }
     }
     if (gen->string_count >= DIM(gen->string_labels)) {
+        cc_error("Too many string literals");
         return NULL;
     }
     char* label = codegen_new_string_label();
@@ -899,6 +899,29 @@ static cc_error_t codegen_statement_user_label(uint8_t tag) {
     return CC_OK;
 }
 
+static cc_error_t codegen_init_local_string(const char* name, uint16_t capacity) {
+    if (ast_read_u8() != AST_TAG_STRING_LITERAL) return CC_ERROR_CODEGEN;
+    const char* text = ast_reader_string(ast_read_u16());
+    if (!text) return CC_ERROR_CODEGEN;
+    uint16_t len = str_len(text);
+    if (len > capacity) return CC_ERROR_CODEGEN;
+    const char* literal = codegen_get_string_label(text);
+    if (!literal || codegen_emit_address_of_identifier(name) != CC_OK) return CC_ERROR_CODEGEN;
+    codegen_emit("  ex de, hl\n  ld hl, ");
+    codegen_emit(literal);
+    codegen_emit("\n  ld bc, ");
+    uint16_t count = len < capacity ? len + 1 : len;
+    codegen_emit_hex(count);
+    codegen_emit("\n  ldir\n");
+    if (count < capacity) {
+        /* Replicate the copied terminator through the remaining bytes. */
+        codegen_emit("  ld h, d\n  ld l, e\n  dec hl\n  ld bc, ");
+        codegen_emit_hex(capacity - count);
+        codegen_emit("\n  ldir\n");
+    }
+    return CC_OK;
+}
+
 static cc_error_t codegen_statement_var_decl(uint8_t tag) {
     (void)tag;
     uint16_t name_index = 0;
@@ -937,67 +960,13 @@ static cc_error_t codegen_statement_var_decl(uint8_t tag) {
                              is_array, elem_size, elem_signed) < 0) return CC_ERROR_CODEGEN;
     if (gen->layout_only)
         return has_init && ast_reader_skip_node() < 0 ? CC_ERROR_CODEGEN : CC_OK;
-    if (array_len > 0) {
-        if (has_init) {
-            if (ast_reader_skip_node() < 0) return CC_ERROR_CODEGEN;
-#if !CC_TRUST_SEMANTIC
-            cc_error(CG_MSG_ARRAY_INIT_NOT_SUPPORTED);
-#endif
-            return CC_ERROR_CODEGEN;
-        }
-        return CC_OK;
+    if (is_array) {
+        if (!has_init) return CC_OK;
+        if (base_kind != AST_BASE_CHAR || depth) return CC_ERROR_CODEGEN;
+        return codegen_init_local_string(name, array_len);
     }
     if (has_init) {
-        uint8_t init_tag = 0;
-        init_tag = ast_read_u8();
-        if (is_pointer) {
-            if (init_tag == AST_TAG_STRING_LITERAL) {
-                const char* init_str = NULL;
-                if (codegen_stream_read_name(&init_str) < 0) return CC_ERROR_CODEGEN;
-                const char* label = codegen_get_string_label(init_str);
-                if (!label) return CC_ERROR_CODEGEN;
-                codegen_emit(CG_STR_LD_HL);
-                codegen_emit(label);
-                codegen_emit(CG_STR_NL);
-                return codegen_store_pointer_from_hl(name);
-            }
-            if (init_tag == AST_TAG_UNARY_OP) {
-                uint8_t op = 0;
-                uint8_t operand_tag = 0;
-                op = ast_read_u8();
-                operand_tag = ast_read_u8();
-                if (op == OP_ADDR && operand_tag == AST_TAG_IDENTIFIER) {
-                    const char* ident = NULL;
-                    if (codegen_stream_read_name(&ident) < 0) return CC_ERROR_CODEGEN;
-                    cc_error_t err = codegen_emit_address_of_identifier(ident);
-                    if (err != CC_OK) return err;
-                    return codegen_store_pointer_from_hl(name);
-                }
-                ast_reader_skip_tag(operand_tag);
-                return CC_ERROR_CODEGEN;
-            }
-            if (init_tag == AST_TAG_IDENTIFIER) {
-                const char* ident = NULL;
-                if (codegen_stream_read_name(&ident) < 0) return CC_ERROR_CODEGEN;
-                if (codegen_name_flags(ident) & CG_FLAG_IS_16) {
-                    cc_error_t err = codegen_load_pointer_to_hl(ident);
-                    if (err != CC_OK) return err;
-                    return codegen_store_pointer_from_hl(name);
-                }
-                return CC_ERROR_CODEGEN;
-            }
-            if (AST_IS_CONSTANT(init_tag)) {
-                int16_t val = 0;
-                val = ast_read_i16();
-                if (val == 0) {
-                    codegen_emit(CG_STR_LD_HL_ZERO);
-                    return codegen_store_pointer_from_hl(name);
-                }
-                return CC_ERROR_CODEGEN;
-            }
-            ast_reader_skip_tag(init_tag);
-            return CC_ERROR_CODEGEN;
-        }
+        uint8_t init_tag = ast_read_u8();
         cc_error_t err = codegen_stream_expression_expect(init_tag, is_16bit);
         if (err != CC_OK) return err;
         if (is_16bit) {
@@ -1553,9 +1522,15 @@ logical_cleanup:
             return CC_OK;
         }
         case AST_TAG_STRING_LITERAL: {
-            (void)ast_read_u16();
-            cc_error("String literal used without index");
-            return CC_ERROR_CODEGEN;
+            const char* text = ast_reader_string(ast_read_u16());
+            const char* label = codegen_get_string_label(text);
+            if (!label) return CC_ERROR_CODEGEN;
+            codegen_emit(CG_STR_LD_HL);
+            codegen_emit(label);
+            codegen_emit(CG_STR_NL);
+            g_result_in_hl = true;
+            g_result_unsigned = true;
+            return CC_OK;
         }
         case AST_TAG_ARRAY_ACCESS: {
             uint8_t elem_size = 0;
@@ -1621,22 +1596,6 @@ logical_cleanup:
                 cc_error("Unsupported assignment to array");
 #endif
                 return CC_ERROR_CODEGEN;
-            }
-
-            if (lvalue_name &&
-                (codegen_name_flags(lvalue_name) & CG_FLAG_IS_16)) {
-                if (rtag == AST_TAG_STRING_LITERAL) {
-                    const char* rvalue_string = NULL;
-                    if (codegen_stream_read_name(&rvalue_string) < 0) return CC_ERROR_CODEGEN;
-                    const char* label = codegen_get_string_label(rvalue_string);
-                    if (!label) return CC_ERROR_CODEGEN;
-                    codegen_emit(CG_STR_LD_HL);
-                    codegen_emit(label);
-                    codegen_emit(CG_STR_NL);
-                    g_result_in_hl = true;
-                    g_result_unsigned = true;
-                    return codegen_store_pointer_from_hl(lvalue_name);
-                }
             }
 
             bool lvalue_is_16 = lvalue_name && (codegen_name_flags(lvalue_name) & CG_FLAG_IS_16);
@@ -1852,119 +1811,53 @@ static void codegen_emit_zero_fill(uint16_t size) {
     }
 }
 
-static cc_error_t codegen_stream_global_var(void) {
-    uint16_t name_index = 0;
-    uint8_t has_init = 0;
-    uint8_t base = 0;
-    uint8_t depth = 0;
-    uint16_t array_len = 0;
-    name_index = ast_read_u16();
-    if (ast_reader_read_type_info(&base, &depth, &array_len) < 0) return CC_ERROR_CODEGEN;
-    has_init = ast_read_u8();
-    const char* name = ast_reader_string(name_index);
-    if (!name) return CC_ERROR_CODEGEN;
-    bool is_array = array_len > 0;
-    bool is_pointer = (!is_array && depth > 0);
-    uint8_t base_kind = codegen_base_type(base);
-    (void)name;
-    if (codegen_emit_global_name(name) != CC_OK) return CC_ERROR_CODEGEN;
-
-    if (is_array) {
-        uint8_t elem_size = codegen_type_size(base, depth);
-        uint16_t total_size = (uint16_t)(elem_size * array_len);
-        codegen_emit(CG_STR_COLON);
-        if (elem_size == 0) {
-#if !CC_TRUST_SEMANTIC
-            cc_error("Unsupported array element type");
-#endif
-            return CC_ERROR_CODEGEN;
-        }
-        if (has_init) {
-            uint8_t tag = 0;
-            tag = ast_read_u8();
-            if (tag == AST_TAG_STRING_LITERAL && base_kind == AST_BASE_CHAR && depth == 0) {
-                const char* init_str = NULL;
-                uint16_t len = 0;
-                if (codegen_stream_read_name(&init_str) < 0) return CC_ERROR_CODEGEN;
-                while (init_str[len]) len++;
-                if ((uint16_t)(len + 1u) > array_len) {
-                    cc_error("String literal too long for array");
-                    return CC_ERROR_CODEGEN;
-                }
-                codegen_emit_string_literal(init_str);
-                codegen_emit(".db 0\n");
-                codegen_emit_zero_fill(array_len - (len + 1u));
-                return CC_OK;
-            }
-            if (ast_reader_skip_tag(tag) < 0) return CC_ERROR_CODEGEN;
-#if !CC_TRUST_SEMANTIC
-            cc_error(CG_MSG_ARRAY_INIT_NOT_SUPPORTED);
-#endif
-            return CC_ERROR_CODEGEN;
-        }
-        codegen_emit_zero_fill(total_size);
-        return CC_OK;
-    }
-
-    bool is_16bit = codegen_stream_type_is_16bit(base, depth);
-    if (is_pointer) {
-        if (has_init) {
-            uint8_t tag = 0;
-            tag = ast_read_u8();
-            if (tag == AST_TAG_STRING_LITERAL) {
-                const char* init_str = NULL;
-                if (codegen_stream_read_name(&init_str) < 0) return CC_ERROR_CODEGEN;
-                const char* label = codegen_get_string_label(init_str);
-                if (!label) return CC_ERROR_CODEGEN;
-                codegen_emit(CG_STR_COLON);
-                codegen_emit(CG_STR_DW);
-                codegen_emit(label);
-                codegen_emit(CG_STR_NL);
-                return CC_OK;
-            }
-            if (tag == AST_TAG_UNARY_OP) {
-                uint8_t op = 0;
-                uint8_t operand_tag = 0;
-                op = ast_read_u8();
-                operand_tag = ast_read_u8();
-                if (op == OP_ADDR && operand_tag == AST_TAG_IDENTIFIER) {
-                    const char* ident = NULL;
-                    if (codegen_stream_read_name(&ident) < 0) return CC_ERROR_CODEGEN;
-                    codegen_emit(CG_STR_COLON);
-                    codegen_emit(CG_STR_DW);
-                    if (codegen_emit_global_name(ident) != CC_OK) return CC_ERROR_CODEGEN;
-                    codegen_emit(CG_STR_NL);
-                    return CC_OK;
-                }
-                ast_reader_skip_tag(operand_tag);
-            }
-            if (AST_IS_CONSTANT(tag)) {
-                (void)ast_read_i16();
-            } else {
-                ast_reader_skip_tag(tag);
-            }
-        }
-    } else if (has_init) {
-        uint8_t tag = 0;
-        tag = ast_read_u8();
-        if (AST_IS_CONSTANT(tag)) {
-            int16_t value = 0;
-            value = ast_read_i16();
-            codegen_emit(CG_STR_COLON);
-            codegen_emit(is_16bit ? CG_STR_DW : CG_STR_DB);
-            {
-                uint16_t emit_value = is_16bit ? (uint16_t)value : (uint8_t)value;
-                codegen_emit_hex(emit_value);
-            }
-            codegen_emit(CG_STR_NL);
-            return CC_OK;
-        }
-        ast_reader_skip_tag(tag);
-    }
+static cc_error_t codegen_emit_global_data(uint8_t index) {
+    const codegen_global_t* global = &gen->globals[index];
+    const static_initializer_t* init = &global->init;
+    codegen_emit_symbol_id("_v", index);
     codegen_emit(CG_STR_COLON);
-    codegen_emit(is_16bit ? CG_STR_DW : CG_STR_DB);
-    codegen_emit_hex(0);
-    codegen_emit(CG_STR_NL);
+    if (global->array_len) {
+        uint32_t bytes = (uint32_t)global->array_len * global->variable.elem_size;
+        if (!bytes || bytes > UINT16_MAX) {
+            cc_error("Global array size out of range");
+            return CC_ERROR_CODEGEN;
+        }
+        uint16_t size = (uint16_t)bytes;
+        if (init->kind == INIT_STRING) {
+            const char* text = ast_reader_string(init->value);
+            if (!text || str_len(text) > size) return CC_ERROR_CODEGEN;
+            codegen_emit_string_literal(text);
+            size -= str_len(text);
+        }
+        codegen_emit_zero_fill(size);
+    } else {
+        bool wide = global->variable.flags & CG_FLAG_IS_16;
+        uint16_t bits = init->kind == INIT_INTEGER ? init->value : 0;
+        codegen_emit(wide ? CG_STR_DW : CG_STR_DB);
+        codegen_emit_hex(wide ? bits : (uint8_t)bits);
+        codegen_emit(CG_STR_NL);
+    }
+    return CC_OK;
+}
+
+/* Zealasm accepts symbolic instruction operands but only numeric .dw data. */
+static cc_error_t codegen_emit_global_addresses(void) {
+    codegen_emit("_cc_init:\n");
+    for (uint8_t i = 0; i < gen->global_count; i++) {
+        const codegen_global_t* global = &gen->globals[i];
+        if (global->array_len || global->init.kind == INIT_INTEGER) continue;
+        const char* target = ast_reader_string(global->init.value);
+        codegen_emit(CG_STR_LD_HL);
+        if (global->init.kind == INIT_STRING) {
+            const char* label = codegen_get_string_label(target);
+            if (!label) return CC_ERROR_CODEGEN;
+            codegen_emit(label);
+        } else if (codegen_emit_global_name(target) != CC_OK) return CC_ERROR_CODEGEN;
+        codegen_emit("\n  ld (");
+        codegen_emit_symbol_id("_v", i);
+        codegen_emit(CG_STR_RPAREN_HL);
+    }
+    codegen_emit("  ret\n");
     return CC_OK;
 }
 
@@ -1992,39 +1885,31 @@ cc_error_t codegen_generate_stream(void) {
             if (ast_reader_read_type_info(&base, &depth, &array_len) < 0) return CC_ERROR_CODEGEN;
             has_init = ast_read_u8();
             const char* name = ast_reader_string(name_index);
-            if (name && codegen_global_index(name) < 0) {
-                if (gen->global_count < DIM(gen->globals)) {
-                    bool is_array = array_len > 0;
-                    bool is_pointer = (!is_array && depth > 0);
-                    bool is_16bit = codegen_stream_type_is_16bit(base, depth);
-                    uint8_t base_kind = codegen_base_type(base);
-                    bool is_signed = !codegen_base_is_unsigned(base);
-                    if (base_kind == AST_BASE_VOID) is_signed = true;
-                    bool elem_signed = is_signed && (is_array ? depth == 0 : depth <= 1);
-                    uint8_t elem_size = 0;
-                    if (is_array) {
-                        elem_size = codegen_type_size(base, depth);
-                        is_16bit = false;
-                    } else if (is_pointer) {
-                        elem_size = codegen_pointer_elem_size(base, depth);
-                    }
-                    {
-                        codegen_variable_t global;
-                        global.offset = 0;
-                        global.name = name;
-                        global.elem_size = elem_size;
-                        global.flags = 0;
-                        if (is_16bit) global.flags |= CG_FLAG_IS_16;
-                        if (is_signed) global.flags |= CG_FLAG_IS_SIGNED;
-                        if (is_pointer) global.flags |= CG_FLAG_IS_POINTER;
-                        if (is_array) global.flags |= CG_FLAG_IS_ARRAY;
-                        if (elem_signed) global.flags |= CG_FLAG_ELEM_SIGNED;
-                        mem_cpy(&gen->globals[gen->global_count], &global, sizeof(global));
-                    }
-                    gen->global_count++;
+            if (!name) return CC_ERROR_CODEGEN;
+            if (gen->global_count >= DIM(gen->globals)) {
+                cc_error("Too many globals");
+                return CC_ERROR_CODEGEN;
+            }
+            codegen_global_t* global = &gen->globals[gen->global_count++];
+            global->variable.name = name;
+            global->array_len = array_len;
+            bool is_array = array_len > 0;
+            bool is_signed = !codegen_base_is_unsigned(base);
+            if (is_array) global->variable.flags |= CG_FLAG_IS_ARRAY;
+            else if (codegen_stream_type_is_16bit(base, depth)) global->variable.flags |= CG_FLAG_IS_16;
+            if (depth && !is_array) global->variable.flags |= CG_FLAG_IS_POINTER;
+            if (is_signed) global->variable.flags |= CG_FLAG_IS_SIGNED;
+            if (is_signed && (is_array ? depth == 0 : depth <= 1))
+                global->variable.flags |= CG_FLAG_ELEM_SIGNED;
+            global->variable.elem_size = is_array ? codegen_type_size(base, depth) : codegen_pointer_elem_size(base, depth);
+            if (has_init) {
+                if (read_static_initializer(&global->init) < 0 ||
+                    (is_array && (global->init.kind != INIT_STRING || depth ||
+                                  codegen_base_type(base) != AST_BASE_CHAR))) {
+                    cc_error("Invalid global initializer");
+                    return CC_ERROR_CODEGEN;
                 }
             }
-            if (has_init && ast_reader_skip_node() < 0) return CC_ERROR_CODEGEN;
         } else if (tag == AST_TAG_FUNCTION) {
             uint16_t name_index = ast_read_u16();
             uint8_t base, depth;
@@ -2047,6 +1932,7 @@ cc_error_t codegen_generate_stream(void) {
         }
     }
 
+    if (codegen_emit_global_addresses() != CC_OK) return CC_ERROR_CODEGEN;
     if (ast_reader_begin_program(&decl_count) < 0) {
         return CC_ERROR_CODEGEN;
     }
@@ -2061,18 +1947,8 @@ cc_error_t codegen_generate_stream(void) {
         }
     }
 
-    if (ast_reader_begin_program(&decl_count) < 0) {
-        return CC_ERROR_CODEGEN;
-    }
-    for (uint16_t i = 0; i < decl_count; i++) {
-        uint8_t tag = 0;
-        tag = ast_read_u8();
-        if (tag == AST_TAG_VAR_DECL) {
-            cc_error_t err = codegen_stream_global_var();
-            if (err != CC_OK) return err;
-        } else {
-            if (ast_reader_skip_tag(tag) < 0) return CC_ERROR_CODEGEN;
-        }
+    for (uint8_t i = 0; i < gen->global_count; i++) {
+        if (codegen_emit_global_data(i) != CC_OK) return CC_ERROR_CODEGEN;
     }
 
     if (gen->string_count > 0) {

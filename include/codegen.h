@@ -4,6 +4,7 @@
 #include "common.h"
 #include "ast_reader.h"
 #include "symbol.h"
+#include "static_initializer.h"
 #include "target.h"
 
 /* Keep codegen counters consistent across host/ZOS to expose limits early. */
@@ -38,6 +39,12 @@ typedef struct {
     uint8_t return_flags;
 } codegen_function_t;
 
+typedef struct {
+    codegen_variable_t variable;
+    uint16_t array_len;
+    static_initializer_t init;
+} codegen_global_t;
+
 /* Code generator structure */
 typedef struct {
     output_t output_handle;
@@ -57,7 +64,7 @@ typedef struct {
     codegen_function_t functions[64];
     codegen_function_count_t function_count;
 
-    codegen_variable_t globals[64];
+    codegen_global_t globals[64];
     codegen_global_count_t global_count;
 
     const char* string_labels[64];

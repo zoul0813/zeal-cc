@@ -23,3 +23,13 @@ Signed/unsigned qualifiers are supported for `int` and `char` (default remains u
 - **NEVER write test output to /tmp or any location outside the project**
 - All intermediate and final test artifacts must remain in `tests/` for version control and review
 - When adding new tests, update `test.zs` (target script) so they run on Zeal hardware/emulator
+
+## File-scope initializers
+
+Integer objects accept expressions built from integer literals and the supported
+integer operators. Evaluation uses 16-bit words and converts the result to the
+destination width. An evaluated division by zero or shift count outside 0–15
+is diagnosed. Pointer initializers accept a constant zero, a compatible string
+literal, a global array name, or the address of a compatible global object.
+Startup installs symbolic addresses once before calling `main`. Function calls
+and reads of global scalar variables require execution and are rejected here.

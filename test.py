@@ -37,6 +37,10 @@ TEST_CASES = {
     "framefit": 55, "framelocal": "codegen", "frameparam": "codegen", "framewrap": "codegen",
     "framearray": "codegen", "framefar": "codegen",
     "loop8": 52, "loop9for": "codegen", "loop9while": "codegen",
+    "initfold": 60, "initptr": 61, "initcall": "semantic", "initread": "semantic",
+    "initlong": "semantic", "initdiv": "semantic",
+    "initshift": "semantic", "initnull": "semantic", "initptrty": "semantic",
+    "initglong": "semantic", "initarr": "semantic", "initfn": "semantic",
     "nested": 33, "truth": 41, "widen": 42,
 }
 STAGES = ("parse", "semantic", "codegen")
@@ -57,6 +61,19 @@ def rejection_diagnostic(name, stage):
                 "builtinvoid": "Void value not allowed"}[name]
     if stage == "semantic" and name in ("forleak", "paramdup"):
         return {"forleak": "Undefined identifier: i", "paramdup": "Duplicate identifier: x"}[name]
+    if stage == "semantic":
+        return {
+            "initcall": "Invalid constant initializer",
+            "initdiv": "Invalid constant initializer",
+            "initread": "Expected a global object address or integer constant",
+            "initlong": "String literal too long for array",
+            "initshift": "Invalid constant initializer",
+            "initnull": "Type mismatch",
+            "initptrty": "Type mismatch",
+            "initglong": "String literal too long for array",
+            "initarr": "Array init must be string literal",
+            "initfn": "Expected a global object address or integer constant",
+        }.get(name, REJECTION_DIAGNOSTICS[stage])
     return REJECTION_DIAGNOSTICS[stage]
 
 

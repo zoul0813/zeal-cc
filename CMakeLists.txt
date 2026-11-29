@@ -79,6 +79,7 @@ add_program(cc_parse
 add_program(cc_codegen
     "src/codegen/main.c"
     "src/codegen/codegen.c"
+    "src/common/static_initializer.c"
     "src/codegen/codegen_strings.c"
     "src/common/common.c"
     "src/common/ast_read.c"
@@ -98,6 +99,7 @@ add_program(cc_codegen
 add_program(cc_semantic
     "src/semantic/main.c"
     "src/semantic/semantic.c"
+    "src/common/static_initializer.c"
     "src/common/common.c"
     "src/common/ast_read.c"
     "src/common/ast_reader/ast_reader_init.c"

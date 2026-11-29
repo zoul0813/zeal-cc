@@ -8,6 +8,7 @@
 
 ; Start of crt0.asm
 _start:
+    call _cc_init  ; Set global pointer addresses before entering C
     call main     ; Call user main()
     ld a, l
     call _exit

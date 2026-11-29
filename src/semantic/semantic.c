@@ -1,4 +1,5 @@
 #include "semantic.h"
+#include "static_initializer.h"
 
 #include "builtin.h"
 #include "ast_io.h"
@@ -378,6 +379,34 @@ static int8_t semantic_check_block_contents(uint8_t loop_depth, semantic_state_t
     return 0;
 }
 
+static int8_t semantic_check_static_initializer(semantic_state_t* state, const semantic_type_t* dest) {
+    static_initializer_t init;
+    if (read_static_initializer(&init) < 0) {
+        log_error("Invalid constant initializer\n");
+        return -1;
+    }
+    semantic_type_t source;
+    if (init.kind == INIT_INTEGER) {
+        source = semantic_type_make(AST_BASE_INT, 0, 0);
+    } else if (init.kind == INIT_STRING) {
+        source = semantic_type_make(AST_BASE_CHAR, 1, 0);
+    } else {
+        const semantic_symbol_t* sym = semantic_scope_lookup(state, ast_reader_string(init.value));
+        if (!sym || sym->kind != SEM_SYMBOL_VAR || (init.kind == INIT_ARRAY_NAME && !sym->type.array_len)) {
+            log_error("Expected a global object address or integer constant\n");
+            return -1;
+        }
+        source = sym->type;
+        source.array_len = 0;
+        source.depth++;
+    }
+    if (!semantic_type_can_convert(dest, source, init.kind == INIT_INTEGER && init.value == 0)) {
+        log_error(SEM_ERR_TYPE_MISMATCH);
+        return -1;
+    }
+    return 0;
+}
+
 /* Labels/gotos belong to a function. Keeping this context out of the recursive
  * node dispatcher prevents SDCC reserving 386 bytes again for every expression. */
 static int8_t semantic_check_function(semantic_state_t* state) {
@@ -469,9 +498,14 @@ static int8_t semantic_check_tag_with_lvalue(
                         log_error(SEM_ERR_TYPE_MISMATCH);
                         return -1;
                     }
-                    ast_read_u16();
+                    const char* text = ast_reader_string(ast_read_u16());
+                    if (!text || str_len(text) > array_len) {
+                        log_error("String literal too long for array\n");
+                        return -1;
+                    }
                     return 0;
                 }
+                if (state && !state->in_function) return semantic_check_static_initializer(state, &var_type);
                 semantic_type_t init_type;
                 uint8_t init_const_zero = 0;
                 if (semantic_check_node_with_lvalue(loop_depth, state,

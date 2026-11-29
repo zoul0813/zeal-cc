@@ -42,7 +42,7 @@ This document outlines the planned array support for `int`, `char`, `void`, and 
   - [x] `char`: use `A`.
   - [x] `int`/pointer: use `HL`.
 - String literal initialization:
-  - [x] Emit `.dm` (or explicit bytes) plus null terminator.
+  - [x] Copy literal characters into local or global storage. Zero-fill any remaining elements. An exact fit has no terminator.
   - [x] Validate literal length <= array length.
 - Remaining:
   - [ ] Expand array access to support pointer-returning expressions (not just identifiers/literals).
