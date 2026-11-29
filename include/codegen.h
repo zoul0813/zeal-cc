@@ -53,7 +53,7 @@ typedef struct {
     
     uint16_t label_counter;
 
-    const char* current_function_name;
+    uint16_t current_function_index;
     int16_t stack_offset;
     codegen_local_t locals[64];
     codegen_local_count_t local_var_count;

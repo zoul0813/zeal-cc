@@ -28,7 +28,7 @@ TEST_CASES = {
     "semantic": "semantic", "ternary": "parse", "unary": 0xAA,
     "while": 0x0A, "zealos": 0xEA, "literals": 0xA7, "bad_literal": "parse",
     "builtinret": 56, "builtincount": "semantic", "builtintype": "semantic", "builtinvoid": "semantic",
-    "expr_stmt": 2, "precedence": 43,
+    "symbols": 57, "expr_stmt": 2, "precedence": 43,
     "product": 44, "index16": 45, "bigglobal": 46,
     "exprwidth": 50, "callwidth": 47, "forward": 48,
     "zeroes": 49, "shortlogic": 51, "indirect": 53,
