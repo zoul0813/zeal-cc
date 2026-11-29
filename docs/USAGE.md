@@ -24,6 +24,11 @@ existing destination in `cc-work/previous`. If the guest resets during
 publication (observed on a full ZealFS EEPROM), save that backup before
 removing the interrupted workspace. The destination may be incomplete.
 
+In compiled C programs, `read(dev, buffer, &count)` updates `count` with the
+number of bytes received. A buffer that spans a 16 KiB page can produce a
+short read at the boundary. Process those bytes and issue another read if
+needed. A successful read of zero bytes from a regular file indicates EOF.
+
 ## Host
 
 Run `make`, then use `bin/cc_parse_darwin source.c program.ast`,

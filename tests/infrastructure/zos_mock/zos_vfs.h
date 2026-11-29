@@ -2,6 +2,9 @@
 #define ZOS_VFS_H
 #include "zos_errors.h"
 typedef int8_t zos_dev_t;
+#define PATH_MAX 128
+#define ERR_PATH_TOO_LONG 14
+#define DEV_STDOUT 0
 #define O_RDONLY 0
 typedef struct { uint8_t s_flags; } zos_stat_t;
 zos_err_t stat(const char*, zos_stat_t*);

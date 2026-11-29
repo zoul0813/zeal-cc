@@ -1,4 +1,5 @@
 #ifndef CORE_H
 #define CORE_H
-void put_s(const char*);
+#include <string.h>
+#define str_len strlen
 #endif

@@ -50,7 +50,7 @@ _read:
     ;   BC - Number of bytes read
     ld h, a
     ld l, 0
-    rst 0x8
+    call _page_io
     ; In any case, we have to clean the stack
     pop hl
     ; If error returned is not ERR_SUCCESS, do not alter the given size*
@@ -95,7 +95,7 @@ _write:
     ;   BC - Number of bytes written
     ld h, a
     ld l, 1
-    rst 0x8
+    call _page_io
     pop hl
     or a
     jp nz, _write_r
@@ -105,6 +105,77 @@ _write:
 _write_r:
     ret
 
+
+; Transfer BC bytes at DE. HL is the ZOS device and read/write selector.
+; A read uses exactly one syscall (also for interactive devices). A caller
+; can continue from the returned byte count. Writes continue across pages
+; until complete, a short write or an error. The public wrappers leave the
+; caller's size unchanged on error, as in the ZOS SDK.
+_page_io:
+    push hl
+    ld a, d
+    cpl
+    and 0x3f
+    ld h, a
+    ld a, e
+    cpl
+    ld l, a
+    inc hl            ; bytes through the end of this page
+    or a
+    sbc hl, bc
+    jr c, _page_io_split
+    pop hl
+    rst 0x8
+    ret
+_page_io_split:
+    add hl, bc        ; first chunk
+    ex (sp), hl       ; inspect the saved syscall selector
+    ld a, l
+    or a
+    jr nz, _page_io_write
+    pop bc            ; a page-limited read is an ordinary short read
+    rst 0x8
+    ret
+_page_io_write:
+    ex (sp), hl       ; first chunk; selector back on stack
+    push bc
+    ld b, h
+    ld c, l
+    pop hl            ; original request
+    or a
+    sbc hl, bc        ; remaining request
+    ex (sp), hl       ; HL = selector, stack = remaining
+    push hl
+    push de
+    push bc
+    rst 0x8
+    pop hl            ; requested first chunk
+    pop de            ; original address
+    or a
+    jr nz, _page_io_stop
+    sbc hl, bc
+    jr nz, _page_io_stop  ; short transfer, including EOF
+    ld h, b
+    ld l, c
+    add hl, de
+    ex de, hl         ; next page
+    pop hl            ; selector
+    ex (sp), hl       ; remaining request
+    push hl
+    ld h, b
+    ld l, c           ; completed first chunk
+    pop bc            ; next count
+    ex (sp), hl       ; selector; save completed count
+    call _page_io
+    pop hl
+    add hl, bc
+    ld b, h
+    ld c, l
+    ret
+_page_io_stop:
+    pop hl
+    pop hl
+    ret
 
 ; int8_t open(const char* name, uint8_t flags);
 ; Parameters:
@@ -122,20 +193,50 @@ open:
     ld h, a
     pop ix
 _open:
-    ; Copy name/path in BC, as required by the syscall.
-    ; ld b, h
-    ; ld c, l
-    ; Get the flags, which are on the stack, behind the return address.
-    ; We have to clean the stack.
-    ; pop hl
-    ; dec sp
-    ; ex (sp), hl
-    ; Syscall parameters:
-    ;   BC - Name
-    ;   H - Flags
+    ; BC = source path, H = flags. The kernel remaps only the first page.
+    ld a, b
+    or c
+    jr z, _open_syscall
+    push ix
+    push hl
+    ld ix, 0
+    add ix, sp
+    ; Reserve PATH_MAX (128) bytes and align down to 128. A pathname in
+    ; this buffer, including its NUL, always fits within a 16 KiB page.
+    ld hl, 0xff80
+    add hl, sp
+    ld a, l
+    and 0x80
+    ld l, a
+    ld sp, hl
+    ld d, b
+    ld e, c
+    ld b, 128
+_open_copy:
+    ld a, (de)
+    ld (hl), a
+    or a
+    jr z, _open_ready
+    inc de
+    inc hl
+    djnz _open_copy
+    ld a, 0xf2        ; -ERR_PATH_TOO_LONG
+    jr _open_done
+_open_ready:
+    ld hl, 0
+    add hl, sp
+    ld b, h
+    ld c, l
+    ld h, (ix+1)
+    call _open_syscall
+_open_done:
+    ld sp, ix
+    pop hl
+    pop ix
+    ret
+_open_syscall:
     ld l, 2
     rst 0x8
-_open_r:
     ret
 
 
@@ -821,7 +922,7 @@ _getchar:
     ld de, _getchar_buffer
     ld bc, 80
     ld l, 0
-    rst 0x8
+    call _page_io
     or a
     jr nz, _putchar_error
     ; Save the size in the static variable, we can ignore B, we know it's 0
@@ -911,11 +1012,13 @@ _putchar_flush:
     push de ; Return value
     ld de, _putchar_buffer
     ld l, 1
-    rst 0x8
-    pop de
-    ; Check if an error occurred
+    push bc
+    call _page_io
+    pop hl            ; expected count
+    pop de            ; return character, or 0 for fflush
     or a
-    ; Return directly on success
+    jr nz, _putchar_error
+    sbc hl, bc
     ret z
 _putchar_error:
     ; Error, set DE to EOF (-1)

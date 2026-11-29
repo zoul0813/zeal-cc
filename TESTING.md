@@ -79,6 +79,19 @@ binary chain, or 27 unbraced `if`/`else if` arms. Other surrounding constructs
 consume depth too. Standalone codegen still requires a successful semantic pass:
 binary-AST schema checks are not a substitute for language-level semantic checks.
 
+The installed suite assembles `tests/infrastructure/page_io.asm` against the
+staged runtime. It opens paths crossing 0x8000 and 0xC000, checks a page-limited
+read and its continuation, and verifies all 16,392 bytes of a three-page write.
+The host adapter tests check diagnostic splitting and rejection of overlong paths.
+
+Supplemental Z80 checks for this change were run manually. For a crossing
+console flush, pad a test image so that `_putchar_buffer` starts at 0x7FFC,
+buffer six characters and call `fflush_stdout`. Check the text and zero return.
+For error handling, substitute a test transfer routine for the syscalls inside
+`_page_io`: succeed on the first chunk, fail the second, then check the error
+and unchanged caller size. A successful short stdout write must yield EOF from
+the flush wrapper.
+
 `make test` includes ASan/UBSan checks for numeric boundaries, poisoned partial
 nodes, allocator alignment/overflow/coalescing, malformed and truncated ASTs,
 depth limits and deterministic AST mutations. Sanitizers run in native host

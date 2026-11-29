@@ -328,7 +328,7 @@ class CompilerIOTests(TemporaryArtifacts):
     def test_publication_rollback(self):
         binary = self.work / "publish_test"
         subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
-                        "-Itests/infrastructure/zos_mock", "tests/infrastructure/publish_test.c",
+                        "-Itests/infrastructure/zos_mock", "-Iinclude", "tests/infrastructure/publish_test.c",
                         "-o", binary], cwd=ROOT, check=True)
         (self.work / "cc-work").mkdir()
         subprocess.run([binary], cwd=self.work, check=True)

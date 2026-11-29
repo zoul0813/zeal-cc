@@ -6,8 +6,8 @@ static compiler_ctx_t g_ctx = {0};
 
 void cc_error(const char* msg) {
     g_ctx.error_count++;
-    put_s("ERROR: ");
-    put_s(msg);
+    cc_print("ERROR: ");
+    cc_print(msg);
     put_c('\n');
 }
 
@@ -142,9 +142,9 @@ uint16_t cc_init_pool(void* pool, size_t size) {
     cc_reset_pool();
 
     #if CC_DEBUG_POOL
-    put_s("pool size = ");
+    cc_print("pool size = ");
     put_hex(g_pool_size);
-    put_s("\n");
+    cc_print("\n");
     #endif
 
     return (uint16_t)g_pool_size;

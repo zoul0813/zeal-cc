@@ -365,12 +365,30 @@ def check_driver_failures(work, batch):
         raise ValueError("Rejected rebuild failed to preserve the last successful binary")
 
 
+def check_page_io(work, batch):
+    directory = work / "host/tests"
+    (directory / "pagein.txt").write_bytes(b"PAGE!\n")
+    probe = (ROOT / "tests/infrastructure/page_io.asm").read_text()
+    runtime = (distribution.DIST / "lib/zeal8bit.asm").read_text()
+    (directory / "pageio.asm").write_text(probe + "\n" + runtime)
+    guest.script(work, ["cd h:/tests", "zealasm pageio.asm pageio.bin",
+                        "? return h:/tests/pageio.bin"])
+    status, log = batch(work, "page-io")
+    if status or "Exec 'h:/tests/pageio.bin'\nPAGE!\nPAGE!\nReturned  $62" not in log.replace("\r", ""):
+        raise ValueError("Installed runtime page-boundary I/O failed")
+    expected = bytes(address & 255 for address in range(0x7ffc, 0xc004))
+    if (directory / "spanout.dat").read_bytes() != expected:
+        raise ValueError("Three-page write changed the data")
+
+
 def target_run(args):
     cases = [args.debug_case] if args.debug_case else TEST_CASES
     with termination_signals(), guest.workspace(cases) as work:
         def batch(work, label="batch"):
+            # A corpus boot compiles, assembles and runs every fixture in one guest.
+            timeout = max(HEADLESS_TIMEOUT_SEC, 3 * len(cases)) if label == "batch" else HEADLESS_TIMEOUT_SEC
             return run_headless_emulator(work, "ZOS execution",
-                                         args.headless_log, (args.headless_log_file if label == "batch" and args.headless_log_file else work / f"{label}.log"))
+                                         args.headless_log, (args.headless_log_file if label == "batch" and args.headless_log_file else work / f"{label}.log"), timeout=timeout)
 
         cmd = guest.command(work)
         version = subprocess.check_output([cmd[0], "--version"], text=True).strip()
@@ -409,8 +427,9 @@ def target_run(args):
         if (status or any(v not in ("ok", "expected_fail") for v in results.values())
                 or not (0 <= example.find(golden) < example.find(binary_dump) < example.find(missing) < example.find("EXAMPLE-END"))):
             raise ValueError("Installed target acceptance failed")
+        check_page_io(work, batch)
         check_driver_failures(work, batch)
-        print(f"{len(results)} target cases, hex dump and driver failure checks passed")
+        print(f"{len(results)} target cases, hex dump, page-boundary I/O and driver failure checks passed")
 
 
 def main(argv=None):

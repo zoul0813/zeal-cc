@@ -7,7 +7,7 @@
 static FILE *streams[2];
 static int destination_writes, fail_restore;
 
-void put_s(const char *text) { fputs(text, stdout); }
+void cc_print(const char *text) { fputs(text, stdout); }
 
 zos_err_t stat(const char *path, zos_stat_t *result) {
     FILE *file = fopen(path, "rb");

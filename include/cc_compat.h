@@ -3,6 +3,7 @@
 
 #ifdef __SDCC
 #include <core.h>
+#include "zos_text.h"
 typedef void* unused;
 #else
 #include <string.h>
@@ -14,7 +15,7 @@ typedef void unused;
 #define str_len strlen
 #define str_chr strchr
 #define put_c(c) printf("%c", c);
-#define put_s(str) printf("%s", str)
+#define cc_print(str) printf("%s", str)
 #define put_hex(i) printf("%04x", i)
 #endif
 

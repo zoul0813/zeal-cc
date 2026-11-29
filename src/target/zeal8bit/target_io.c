@@ -4,6 +4,7 @@
 
 #include "common.h"
 #include "target.h"
+#include "zos_text.h"
 
 
 /* Global buffer for file reading - ZOS doesn't have malloc */
@@ -22,7 +23,9 @@ struct reader {
 };
 
 reader_t* reader_open(const char* filename) {
-    zos_dev_t dev = open(filename, O_RDONLY);
+    char path[PATH_MAX];
+    if (cc_copy_path(path, filename)) return NULL;
+    zos_dev_t dev = open(path, O_RDONLY);
     if (dev < 0) {
         return NULL;
     }
@@ -108,16 +111,18 @@ void reader_close(reader_t* reader) {
 }
 
 void log_msg(const char* message) {
-    put_s(message);
+    cc_print(message);
 }
 
 void log_error(const char* message) {
-    put_s(message);
+    cc_print(message);
 }
 
 output_t output_open(const char* filename) {
-    rm(filename); // sometimes O_TRUNC doesn't work as expected?! :shrug:
-    zos_dev_t dev = open(filename, O_RDWR | O_CREAT | O_TRUNC);
+    char path[PATH_MAX];
+    if (cc_copy_path(path, filename)) return OUTPUT_INVALID;
+    rm(path); // sometimes O_TRUNC doesn't work as expected?! :shrug:
+    zos_dev_t dev = open(path, O_RDWR | O_CREAT | O_TRUNC);
     if (dev < 0) {
         return (output_t)-1;
     }
@@ -132,19 +137,7 @@ int8_t output_close(output_t handle) {
 
 int8_t output_write(output_t handle, const char* data, uint16_t len) {
     if (!OUTPUT_VALID(handle) || !data) return -1;
-    if (len == 0) return 0;
-    zos_dev_t dev = (zos_dev_t)handle;
-    /* ZOS requires each syscall buffer to lie within one 16 KiB virtual page. */
-    const uint16_t page_size = 0x4000u;
-    while (len) {
-        uint16_t available = page_size - ((uintptr_t)data & (page_size - 1u));
-        uint16_t chunk = len < available ? len : available;
-        uint16_t written = chunk;
-        if (write(dev, data, &written) != ERR_SUCCESS || written != chunk) return -1;
-        data += chunk;
-        len -= chunk;
-    }
-    return 0;
+    return cc_write_all((zos_dev_t)handle, data, len) == ERR_SUCCESS ? 0 : -1;
 }
 
 uint32_t output_tell(output_t handle) {

@@ -61,6 +61,7 @@ endfunction()
 add_program(cc
     "src/cc/main.c"
     "src/cc/publish.c"
+    "src/target/zeal8bit/zos_text.c"
     ILIBS core
 )
 
@@ -73,6 +74,7 @@ add_program(cc_parse
     "src/common/ast_write.c"
     "src/target/zeal8bit/target_args.c"
     "src/target/zeal8bit/target_io.c"
+    "src/target/zeal8bit/zos_text.c"
     ILIBS core
 )
 
@@ -93,6 +95,7 @@ add_program(cc_codegen
     "src/common/ast_reader/ast_reader_destroy.c"
     "src/target/zeal8bit/target_args.c"
     "src/target/zeal8bit/target_io.c"
+    "src/target/zeal8bit/zos_text.c"
     ILIBS core
 )
 
@@ -112,6 +115,7 @@ add_program(cc_semantic
     "src/common/ast_reader/ast_reader_destroy.c"
     "src/target/zeal8bit/target_args.c"
     "src/target/zeal8bit/target_io.c"
+    "src/target/zeal8bit/zos_text.c"
     ILIBS core
 )
 
@@ -129,6 +133,7 @@ add_program(ast_dump
     "src/common/ast_reader/ast_reader_skip_tag.c"
     "src/common/ast_reader/ast_reader_skip_node.c"
     "src/target/zeal8bit/target_io.c"
+    "src/target/zeal8bit/zos_text.c"
     ILIBS core
 )
 

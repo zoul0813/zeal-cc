@@ -25,28 +25,28 @@ static type_t* parse_type(void);
 
 static void parser_report_line(token_t* tok) {
     if (tok) {
-        put_s(" at line ");
+        cc_print(" at line ");
         put_hex(tok->line);
-        put_s(", column ");
+        cc_print(", column ");
         put_hex(tok->column);
     }
-    put_s("\n");
+    cc_print("\n");
 }
 
 static void parser_report_expected(const char expect, const char* msg, token_t* tok) {
-    put_s("[Parse error] Expected '");
+    cc_print("[Parse error] Expected '");
     put_c(expect);
-    put_s("' after ");
+    cc_print("' after ");
     if (msg && *msg) {
-        put_s(" ");
-        put_s(msg);
+        cc_print(" ");
+        cc_print(msg);
     }
     parser_report_line(tok);
 }
 
 static void parser_report_error(const char* msg, token_t* tok) {
-    put_s("[Parse error] ");
-    put_s(msg);
+    cc_print("[Parse error] ");
+    cc_print(msg);
     parser_report_line(tok);
 }
 
