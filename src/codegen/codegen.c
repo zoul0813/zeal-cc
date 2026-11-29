@@ -27,7 +27,7 @@ typedef cc_error_t (*statement_handler_t)(uint8_t tag);
 static cc_error_t codegen_stream_expression_tag(uint8_t tag);
 static cc_error_t codegen_stream_expression_expect(uint8_t tag, bool expect_hl);
 static cc_error_t codegen_stream_statement_tag(uint8_t tag);
-static int8_t codegen_stream_collect_locals(void);
+static cc_error_t codegen_layout_statement(uint8_t tag);
 static cc_error_t codegen_stream_function(void);
 static cc_error_t codegen_stream_global_var(void);
 static void codegen_emit_ix_offset(int16_t offset);
@@ -257,26 +257,6 @@ static int8_t codegen_stream_read_name( const char** value) {
     return *value ? 0 : -1;
 }
 
-static int16_t codegen_local_index(const char* name) {
-    if (!name) return -1;
-    for (codegen_local_count_t i = 0; i < gen->local_var_count; i++) {
-        if (gen->locals[i].name == name || codegen_names_equal(gen->locals[i].name, name)) {
-            return (int16_t)i;
-        }
-    }
-    return -1;
-}
-
-static int16_t codegen_param_index(const char* name) {
-    if (!name) return -1;
-    for (codegen_param_count_t i = 0; i < gen->param_count; i++) {
-        if (gen->params[i].name == name || codegen_names_equal(gen->params[i].name, name)) {
-            return (int16_t)i;
-        }
-    }
-    return -1;
-}
-
 static int16_t codegen_global_index(const char* name) {
     if (!name) return -1;
     for (codegen_global_count_t i = 0; i < gen->global_count; i++) {
@@ -301,19 +281,18 @@ static int8_t codegen_record_local(const char* name, uint32_t size,
                                  bool is_16bit, bool is_signed, bool is_pointer,
                                  bool is_array, uint8_t elem_size, bool elem_signed) {
     if (!name) return -1;
-    if (codegen_local_index(name) >= 0) return 0;
-    if (gen->local_var_count >= DIM(gen->locals)) {
+    if (gen->scope.count >= DIM(gen->locals)) {
         cc_error("Too many local variables");
         return -1;
     }
-    uint32_t end = (uint32_t)gen->stack_offset + size;
+    uint32_t end = (uint32_t)gen->scope.bytes + size;
     if (end > INT16_MAX || (!is_array && end > INT8_MAX + 1u)) {
         cc_error("Stack frame offset out of range");
         return -1;
     }
-    codegen_local_t local;
+    codegen_variable_t local;
     local.name = name;
-    local.offset = gen->stack_offset;
+    local.offset = gen->scope.bytes;
     local.elem_size = elem_size;
     local.flags = 0;
     if (is_16bit) local.flags |= CG_FLAG_IS_16;
@@ -321,41 +300,40 @@ static int8_t codegen_record_local(const char* name, uint32_t size,
     if (is_pointer) local.flags |= CG_FLAG_IS_POINTER;
     if (is_array) local.flags |= CG_FLAG_IS_ARRAY;
     if (elem_signed) local.flags |= CG_FLAG_ELEM_SIGNED;
-    mem_cpy(&gen->locals[gen->local_var_count], &local, sizeof(local));
-    gen->stack_offset = (int16_t)end;
-    gen->local_var_count++;
+    mem_cpy(&gen->locals[gen->scope.count], &local, sizeof(local));
+    gen->scope.bytes = (int16_t)end;
+    gen->scope.count++;
+    if (end > (uint16_t)gen->frame_size) gen->frame_size = (int16_t)end;
     return 0;
 }
 
-static uint8_t codegen_param_offset(const char* name, int16_t* out_offset) {
-    if (!name || !out_offset) return 0;
-    int16_t idx = codegen_param_index(name);
-    if (idx < 0) return 0;
-    *out_offset = gen->params[idx].offset;
-    return 1;
+static const codegen_variable_t* codegen_frame_variable(const char* name) {
+    for (uint8_t i = gen->scope.count; i > 0; i--) {
+        if (codegen_names_equal(gen->locals[i - 1].name, name)) return &gen->locals[i - 1];
+    }
+    for (uint8_t i = 0; i < gen->param_count; i++) {
+        if (codegen_names_equal(gen->params[i].name, name)) return &gen->params[i];
+    }
+    return NULL;
 }
 
-static uint8_t codegen_local_offset(const char* name, int16_t* out_offset) {
-    if (!name || !out_offset) return 0;
-    int16_t idx = codegen_local_index(name);
-    if (idx < 0) return 0;
-    *out_offset = gen->locals[idx].offset;
-    return 1;
+static const codegen_variable_t* codegen_variable(const char* name) {
+    const codegen_variable_t* var = codegen_frame_variable(name);
+    if (var) return var;
+    int16_t index = codegen_global_index(name);
+    return index >= 0 ? &gen->globals[index] : NULL;
 }
 
-static uint8_t codegen_local_or_param_offset(const char* name,
-                                             int16_t* out_offset) {
-    return codegen_local_offset(name, out_offset) ||
-           codegen_param_offset(name, out_offset);
+static bool codegen_local_or_param_offset(const char* name, int16_t* offset) {
+    const codegen_variable_t* var = codegen_frame_variable(name);
+    if (!var) return false;
+    *offset = var->offset;
+    return true;
 }
 
 static uint8_t codegen_name_flags(const char* name) {
-    int16_t idx = codegen_local_index(name);
-    if (idx >= 0) return gen->locals[idx].flags;
-    idx = codegen_param_index(name);
-    if (idx >= 0) return gen->params[idx].flags;
-    idx = codegen_global_index(name);
-    return idx >= 0 ? gen->globals[idx].flags : 0;
+    const codegen_variable_t* var = codegen_variable(name);
+    return var ? var->flags : 0;
 }
 
 static bool codegen_promotes_unsigned(uint8_t flags) {
@@ -377,60 +355,9 @@ static uint8_t codegen_pointer_elem_size(uint8_t base, uint8_t depth) {
     return codegen_type_size(base, (uint8_t)(depth - 1));
 }
 
-static uint8_t codegen_array_elem_size_by_name(const char* name) {
-    int16_t idx = codegen_local_index(name);
-    if (idx >= 0 && (gen->locals[idx].flags & CG_FLAG_IS_ARRAY)) {
-        return gen->locals[idx].elem_size;
-    }
-    idx = codegen_global_index(name);
-    if (idx >= 0 && (gen->globals[idx].flags & CG_FLAG_IS_ARRAY)) {
-        return gen->globals[idx].elem_size;
-    }
-    return 0;
-}
-
-static bool codegen_array_elem_signed_by_name(const char* name) {
-    int16_t idx = codegen_local_index(name);
-    if (idx >= 0 && (gen->locals[idx].flags & CG_FLAG_IS_ARRAY)) {
-        return (gen->locals[idx].flags & CG_FLAG_ELEM_SIGNED) != 0;
-    }
-    idx = codegen_global_index(name);
-    if (idx >= 0 && (gen->globals[idx].flags & CG_FLAG_IS_ARRAY)) {
-        return (gen->globals[idx].flags & CG_FLAG_ELEM_SIGNED) != 0;
-    }
-    return false;
-}
-
 static uint8_t codegen_pointer_elem_size_by_name(const char* name) {
-    int16_t idx = codegen_local_index(name);
-    if (idx >= 0) {
-        return (gen->locals[idx].flags & CG_FLAG_IS_POINTER) ? gen->locals[idx].elem_size : 0;
-    }
-    idx = codegen_param_index(name);
-    if (idx >= 0) {
-        return (gen->params[idx].flags & CG_FLAG_IS_POINTER) ? gen->params[idx].elem_size : 0;
-    }
-    idx = codegen_global_index(name);
-    if (idx >= 0) {
-        return (gen->globals[idx].flags & CG_FLAG_IS_POINTER) ? gen->globals[idx].elem_size : 0;
-    }
-    return 0;
-}
-
-static bool codegen_pointer_elem_signed_by_name(const char* name) {
-    int16_t idx = codegen_local_index(name);
-    if (idx >= 0 && (gen->locals[idx].flags & CG_FLAG_IS_POINTER)) {
-        return (gen->locals[idx].flags & CG_FLAG_ELEM_SIGNED) != 0;
-    }
-    idx = codegen_param_index(name);
-    if (idx >= 0 && (gen->params[idx].flags & CG_FLAG_IS_POINTER)) {
-        return (gen->params[idx].flags & CG_FLAG_ELEM_SIGNED) != 0;
-    }
-    idx = codegen_global_index(name);
-    if (idx >= 0 && (gen->globals[idx].flags & CG_FLAG_IS_POINTER)) {
-        return (gen->globals[idx].flags & CG_FLAG_ELEM_SIGNED) != 0;
-    }
-    return false;
+    const codegen_variable_t* var = codegen_variable(name);
+    return var && (var->flags & CG_FLAG_IS_POINTER) ? var->elem_size : 0;
 }
 
 static const char* codegen_get_string_label(const char* value);
@@ -558,18 +485,15 @@ static cc_error_t codegen_emit_array_address(uint8_t* out_elem_size,
     uint8_t elem_size = 1;
     bool elem_signed = false;
     if (base_name) {
-        if (codegen_name_flags(base_name) & CG_FLAG_IS_ARRAY) {
-            elem_size = codegen_array_elem_size_by_name(base_name);
-            elem_signed = codegen_array_elem_signed_by_name(base_name);
-        } else if (codegen_name_flags(base_name) & CG_FLAG_IS_POINTER) {
-            elem_size = codegen_pointer_elem_size_by_name(base_name);
-            elem_signed = codegen_pointer_elem_signed_by_name(base_name);
-        } else {
+        const codegen_variable_t* var = codegen_variable(base_name);
+        if (!var || !(var->flags & (CG_FLAG_IS_ARRAY | CG_FLAG_IS_POINTER))) {
 #if !CC_TRUST_SEMANTIC
             cc_error(CG_MSG_UNSUPPORTED_ARRAY_ACCESS);
 #endif
             return CC_ERROR_CODEGEN;
         }
+        elem_size = var->elem_size;
+        elem_signed = (var->flags & CG_FLAG_ELEM_SIGNED) != 0;
         if (elem_size == 0) {
 #if !CC_TRUST_SEMANTIC
             cc_error("Unsupported array element size");
@@ -885,10 +809,15 @@ static cc_error_t codegen_emit_binary_op_hl(uint8_t op, uint8_t left_tag, bool o
     return CC_OK;
 }
 
-static cc_error_t codegen_read_and_stream_statement(void) {
-    uint8_t tag = 0;
-    tag = ast_read_u8();
-    return codegen_stream_statement_tag(tag);
+/* Both passes enter and leave exactly the same declaration scopes. */
+static cc_error_t codegen_read_statement(bool controlled_body) {
+    uint8_t tag = ast_read_u8();
+    codegen_scope_t outer;
+    outer = gen->scope;
+    cc_error_t err = gen->layout_only ? codegen_layout_statement(tag) : codegen_stream_statement_tag(tag);
+    if (controlled_body || tag == AST_TAG_COMPOUND_STMT || tag == AST_TAG_FOR_STMT)
+        gen->scope = outer;
+    return err;
 }
 
 static cc_error_t codegen_read_and_stream_expression(void) {
@@ -980,11 +909,34 @@ static cc_error_t codegen_statement_var_decl(uint8_t tag) {
     const char* name = NULL;
     name_index = ast_read_u16();
     if (ast_reader_read_type_info(&base, &depth, &array_len) < 0) return CC_ERROR_CODEGEN;
-    (void)array_len;
     has_init = ast_read_u8();
     name = ast_reader_string(name_index);
     if (!name) return CC_ERROR_CODEGEN;
-    (void)name;
+    bool is_array = array_len > 0;
+    bool is_pointer = (!is_array && depth > 0);
+    uint8_t elem_size = 0;
+    uint8_t base_kind = codegen_base_type(base);
+    bool is_signed = !codegen_base_is_unsigned(base);
+    if (base_kind == AST_BASE_VOID) {
+        is_signed = true;
+    }
+    bool is_16bit = codegen_stream_type_is_16bit(base, depth);
+    uint32_t size = 0;
+    bool elem_signed = is_signed && (is_array ? depth == 0 : depth <= 1);
+    if (is_array) {
+        elem_size = codegen_type_size(base, depth);
+        size = (uint32_t)elem_size * array_len;
+        is_16bit = false;
+    } else {
+        size = is_16bit ? 2u : 1u;
+        if (is_pointer) {
+            elem_size = codegen_pointer_elem_size(base, depth);
+        }
+    }
+    if (codegen_record_local(name, size, is_16bit, is_signed, is_pointer,
+                             is_array, elem_size, elem_signed) < 0) return CC_ERROR_CODEGEN;
+    if (gen->layout_only)
+        return has_init && ast_reader_skip_node() < 0 ? CC_ERROR_CODEGEN : CC_OK;
     if (array_len > 0) {
         if (has_init) {
             if (ast_reader_skip_node() < 0) return CC_ERROR_CODEGEN;
@@ -998,7 +950,6 @@ static cc_error_t codegen_statement_var_decl(uint8_t tag) {
     if (has_init) {
         uint8_t init_tag = 0;
         init_tag = ast_read_u8();
-        bool is_pointer = depth > 0;
         if (is_pointer) {
             if (init_tag == AST_TAG_STRING_LITERAL) {
                 const char* init_str = NULL;
@@ -1047,7 +998,6 @@ static cc_error_t codegen_statement_var_decl(uint8_t tag) {
             ast_reader_skip_tag(init_tag);
             return CC_ERROR_CODEGEN;
         }
-        bool is_16bit = codegen_stream_type_is_16bit(base, depth);
         cc_error_t err = codegen_stream_expression_expect(init_tag, is_16bit);
         if (err != CC_OK) return err;
         if (is_16bit) {
@@ -1066,7 +1016,7 @@ static cc_error_t codegen_statement_compound(uint8_t tag) {
     uint16_t stmt_count = 0;
     stmt_count = ast_read_u16();
     for (uint16_t i = 0; i < stmt_count; i++) {
-        cc_error_t err = codegen_read_and_stream_statement();
+        cc_error_t err = codegen_read_statement(false);
         if (err != CC_OK) return err;
     }
     return CC_OK;
@@ -1093,7 +1043,7 @@ static cc_error_t codegen_statement_if(uint8_t tag) {
         end_label = else_label;
     }
     codegen_emit_jump(CG_STR_JP_Z, else_label);
-    err = codegen_read_and_stream_statement();
+    err = codegen_read_statement(true);
     if (err != CC_OK) {
         goto if_cleanup;
     }
@@ -1102,7 +1052,7 @@ static cc_error_t codegen_statement_if(uint8_t tag) {
     }
     codegen_emit_label(else_label);
     if (has_else) {
-        err = codegen_read_and_stream_statement();
+        err = codegen_read_statement(true);
         if (err != CC_OK) {
             goto if_cleanup;
         }
@@ -1123,7 +1073,7 @@ static cc_error_t codegen_loop_body(char* break_label, char* continue_label) {
     gen->loop_break_labels[gen->loop_depth] = break_label;
     gen->loop_continue_labels[gen->loop_depth] = continue_label;
     gen->loop_depth++;
-    cc_error_t err = codegen_read_and_stream_statement();
+    cc_error_t err = codegen_read_statement(true);
     gen->loop_depth--;
     return err;
 }
@@ -1166,7 +1116,7 @@ static cc_error_t codegen_statement_for(uint8_t tag) {
     char* inc_label = has_inc ? codegen_new_label_persist() : NULL;
     cc_error_t err;
     if (has_init) {
-        err = codegen_read_and_stream_statement();
+        err = codegen_read_statement(false);
         if (err != CC_OK) {
             goto for_cleanup;
         }
@@ -1338,7 +1288,7 @@ static cc_error_t codegen_stream_expression_tag(uint8_t tag) {
                     cc_error_t err = codegen_load_pointer_to_hl(name);
                     if (err != CC_OK) return err;
                     codegen_load_indirect(codegen_pointer_elem_size_by_name(name),
-                                          codegen_pointer_elem_signed_by_name(name));
+                                          (codegen_name_flags(name) & CG_FLAG_ELEM_SIGNED));
                     return CC_OK;
                 }
                 ast_reader_skip_tag(child_tag);
@@ -1639,7 +1589,7 @@ logical_cleanup:
                         cc_error_t err = codegen_load_pointer_to_hl(lvalue_name);
                         if (err != CC_OK) return err;
                         return codegen_assign_indirect(codegen_pointer_elem_size_by_name(lvalue_name),
-                                                       codegen_pointer_elem_signed_by_name(lvalue_name));
+                                                       (codegen_name_flags(lvalue_name) & CG_FLAG_ELEM_SIGNED));
                     } else {
                         ast_reader_skip_tag(operand_tag);
 #if !CC_TRUST_SEMANTIC
@@ -1735,86 +1685,31 @@ static cc_error_t codegen_stream_statement_tag(uint8_t tag) {
     return codegen_stream_expression_tag(tag);
 }
 
-static int8_t codegen_stream_collect_locals(void) {
-    uint8_t tag = 0;
-    tag = ast_read_u8();
+static cc_error_t codegen_layout_statement(uint8_t tag) {
     switch (tag) {
-        case AST_TAG_VAR_DECL: {
-            uint16_t name_index = 0;
-            uint8_t has_init = 0;
-            uint8_t base = 0;
-            uint8_t depth = 0;
-            uint16_t array_len = 0;
-            name_index = ast_read_u16();
-            if (ast_reader_read_type_info(&base, &depth, &array_len) < 0) return -1;
-            has_init = ast_read_u8();
-            const char* name = ast_reader_string(name_index);
-            if (!name) return -1;
-            bool is_array = array_len > 0;
-            bool is_pointer = (!is_array && depth > 0);
-            uint8_t elem_size = 0;
-            uint8_t base_kind = codegen_base_type(base);
-            bool is_signed = !codegen_base_is_unsigned(base);
-            if (base_kind == AST_BASE_VOID) {
-                is_signed = true;
-            }
-            bool is_16bit = codegen_stream_type_is_16bit(base, depth);
-            uint32_t size = 0;
-            bool elem_signed = is_signed && (is_array ? depth == 0 : depth <= 1);
-            if (is_array) {
-                elem_size = codegen_type_size(base, depth);
-                size = (uint32_t)elem_size * array_len;
-                is_16bit = false;
-            } else {
-                size = is_16bit ? 2u : 1u;
-                if (is_pointer) {
-                    elem_size = codegen_pointer_elem_size(base, depth);
-                }
-            }
-            if (codegen_record_local(name, size, is_16bit, is_signed, is_pointer,
-                                     is_array, elem_size, elem_signed) < 0) return -1;
-            if (has_init) return ast_reader_skip_node();
-            return 0;
-        }
-        case AST_TAG_COMPOUND_STMT: {
-            uint16_t stmt_count = 0;
-            stmt_count = ast_read_u16();
-            for (uint16_t i = 0; i < stmt_count; i++) {
-                if (codegen_stream_collect_locals() < 0) return -1;
-            }
-            return 0;
-        }
+        case AST_TAG_COMPOUND_STMT:
+            return codegen_statement_compound(tag);
+        case AST_TAG_VAR_DECL:
+            return codegen_statement_var_decl(tag);
         case AST_TAG_IF_STMT: {
-            uint8_t has_else = 0;
-            has_else = ast_read_u8();
-            if (ast_reader_skip_node() < 0) return -1;
-            if (codegen_stream_collect_locals() < 0) return -1;
-            if (has_else) return codegen_stream_collect_locals();
-            return 0;
+            uint8_t has_else = ast_read_u8();
+            if (ast_reader_skip_node() < 0 || codegen_read_statement(true) != CC_OK) return CC_ERROR_CODEGEN;
+            return has_else ? codegen_read_statement(true) : CC_OK;
         }
         case AST_TAG_WHILE_STMT:
-            if (ast_reader_skip_node() < 0) return -1;
-            return codegen_stream_collect_locals();
+            if (ast_reader_skip_node() < 0) return CC_ERROR_CODEGEN;
+            return codegen_read_statement(true);
         case AST_TAG_FOR_STMT: {
-            uint8_t has_init = 0;
-            uint8_t has_cond = 0;
-            uint8_t has_inc = 0;
-            has_init = ast_read_u8();
-            has_cond = ast_read_u8();
-            has_inc = ast_read_u8();
-            if (has_init && codegen_stream_collect_locals() < 0) return -1;
-            if (has_cond && ast_reader_skip_node() < 0) return -1;
-            if (has_inc && ast_reader_skip_node() < 0) return -1;
-            return codegen_stream_collect_locals();
-        }
-        case AST_TAG_RETURN_STMT: {
-            uint8_t has_expr = 0;
-            has_expr = ast_read_u8();
-            if (has_expr) return ast_reader_skip_node();
-            return 0;
+            uint8_t has_init = ast_read_u8();
+            uint8_t has_cond = ast_read_u8();
+            uint8_t has_inc = ast_read_u8();
+            if (has_init && codegen_read_statement(false) != CC_OK) return CC_ERROR_CODEGEN;
+            if (has_cond && ast_reader_skip_node() < 0) return CC_ERROR_CODEGEN;
+            if (has_inc && ast_reader_skip_node() < 0) return CC_ERROR_CODEGEN;
+            return codegen_read_statement(true);
         }
         default:
-            return ast_reader_skip_tag(tag);
+            return ast_reader_skip_tag(tag) < 0 ? CC_ERROR_CODEGEN : CC_OK;
     }
 }
 
@@ -1834,10 +1729,11 @@ static cc_error_t codegen_stream_function(void) {
     gen->current_function_index = name_index;
     gen->function_return_is_16 = codegen_stream_type_is_16bit(base, depth);
 
-    gen->local_var_count = 0;
+    gen->scope.count = 0;
+    gen->scope.bytes = 0;
     gen->param_count = 0;
     gen->function_end_label = NULL;
-    gen->stack_offset = 0;
+    gen->frame_size = 0;
     gen->loop_depth = 0;
 
     for (uint8_t i = 0; i < param_count; i++) {
@@ -1862,7 +1758,7 @@ static cc_error_t codegen_stream_function(void) {
                 param_signed = true;
             }
             {
-                codegen_param_t param;
+                codegen_variable_t param;
                 param.name = ast_reader_string(param_name_index);
                 param.offset = 0;
                 param.elem_size = 0;
@@ -1892,10 +1788,13 @@ static cc_error_t codegen_stream_function(void) {
     codegen_emit(CG_STR_COLON);
 
     uint32_t body_start = reader_tell(reader);
-    if (codegen_stream_collect_locals() < 0) return CC_ERROR_CODEGEN;
+    gen->layout_only = true;
+    cc_error_t err = codegen_read_statement(true);
+    gen->layout_only = false;
+    if (err != CC_OK) return err;
 
     for (codegen_param_count_t i = 0; i < gen->param_count; i++) {
-        uint16_t offset = (uint16_t)gen->stack_offset + 4u + 2u * i;
+        uint16_t offset = (uint16_t)gen->frame_size + 4u + 2u * i;
         uint8_t last_byte = (gen->params[i].flags & CG_FLAG_IS_16) ? 1 : 0;
         if (offset + last_byte > INT8_MAX) {
             cc_error("Stack frame offset out of range");
@@ -1907,30 +1806,14 @@ static cc_error_t codegen_stream_function(void) {
     gen->function_end_label = codegen_new_label_persist();
     codegen_emit(CG_STR_PUSH_IX);
     codegen_emit(CG_STR_IX_FRAME_SET);
-    if (gen->stack_offset > 0) {
-        codegen_emit_stack_adjust(gen->stack_offset, true);
+    if (gen->frame_size > 0) {
+        codegen_emit_stack_adjust(gen->frame_size, true);
         codegen_emit(CG_STR_IX_FRAME_SET);
     }
 
     if (reader_seek(reader, body_start) < 0) return CC_ERROR_CODEGEN;
-    uint8_t body_tag = 0;
-    body_tag = ast_read_u8();
-    if (body_tag == AST_TAG_COMPOUND_STMT) {
-        uint16_t stmt_count = 0;
-        stmt_count = ast_read_u16();
-        for (uint16_t i = 0; i < stmt_count; i++) {
-            uint8_t stmt_tag = 0;
-            stmt_tag = ast_read_u8();
-            cc_error_t err = codegen_stream_statement_tag(stmt_tag);
-            if (err != CC_OK) return err;
-        }
-    } else if (body_tag == AST_TAG_RETURN_STMT) {
-        cc_error_t err = codegen_stream_statement_tag(body_tag);
-        if (err != CC_OK) return err;
-    } else {
-        cc_error_t err = codegen_stream_statement_tag(body_tag);
-        if (err != CC_OK) return err;
-    }
+    err = codegen_read_statement(true);
+    if (err != CC_OK) return err;
 
     {
         bool preserve_hl = gen->function_return_is_16;
@@ -1940,7 +1823,7 @@ static cc_error_t codegen_stream_function(void) {
                 "  ld b, h\n"
                 "  ld c, l\n");
         }
-        codegen_emit_stack_adjust(gen->stack_offset, false);
+        codegen_emit_stack_adjust(gen->frame_size, false);
         if (preserve_hl) {
             codegen_emit(
                 "  ld h, b\n"
@@ -2126,7 +2009,8 @@ cc_error_t codegen_generate_stream(void) {
                         elem_size = codegen_pointer_elem_size(base, depth);
                     }
                     {
-                        codegen_global_t global;
+                        codegen_variable_t global;
+                        global.offset = 0;
                         global.name = name;
                         global.elem_size = elem_size;
                         global.flags = 0;

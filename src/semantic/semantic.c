@@ -7,7 +7,7 @@
 
 #define SEM_MAX_LABELS 64
 #define SEM_MAX_GOTOS 64
-#define SEM_MAX_SCOPES 8
+#define SEM_MAX_ACTIVE_SYMBOLS 256
 #define SEM_MAX_SYMBOLS 32
 #define SEM_MAX_PARAMS 8
 
@@ -73,12 +73,14 @@ typedef struct {
 } semantic_symbol_t;
 
 typedef struct {
-    semantic_symbol_t symbols[SEM_MAX_SYMBOLS];
-    uint8_t count;
+    uint16_t start;
+    uint8_t limit;
 } semantic_scope_t;
 
 typedef struct {
-    semantic_scope_t scopes[SEM_MAX_SCOPES];
+    semantic_symbol_t symbols[SEM_MAX_ACTIVE_SYMBOLS];
+    uint16_t symbol_count;
+    semantic_scope_t scopes[AST_MAX_DEPTH];
     uint8_t scope_depth;
     uint8_t in_function;
     semantic_ctx_t* label_ctx;
@@ -201,18 +203,19 @@ static int8_t semantic_check_tag_with_lvalue(
 );
 
 static int8_t semantic_scope_push(semantic_state_t* state) {
-    if (!state || state->scope_depth >= SEM_MAX_SCOPES) {
+    if (!state || state->scope_depth >= DIM(state->scopes)) {
         log_error(SEM_ERR_SCOPE_OVERFLOW);
         return -1;
     }
-    mem_set(&state->scopes[state->scope_depth], 0, sizeof(state->scopes[state->scope_depth]));
-    state->scope_depth++;
+    semantic_scope_t* scope = &state->scopes[state->scope_depth++];
+    scope->start = state->symbol_count;
+    scope->limit = SEM_MAX_SYMBOLS;
     return 0;
 }
 
 static void semantic_scope_pop(semantic_state_t* state) {
     if (!state || state->scope_depth == 0) return;
-    state->scope_depth--;
+    state->symbol_count = state->scopes[--state->scope_depth].start;
 }
 
 static int8_t semantic_scope_add(semantic_state_t* state, const char* name,
@@ -225,37 +228,39 @@ static int8_t semantic_scope_add(semantic_state_t* state, const char* name,
         return -1;
     }
     semantic_scope_t* scope = &state->scopes[state->scope_depth - 1];
-    for (uint8_t i = 0; i < scope->count; i++) {
-        if (str_cmp(scope->symbols[i].name, name) == 0) {
+    for (uint16_t i = scope->start; i < state->symbol_count; i++) {
+        if (str_cmp(state->symbols[i].name, name) == 0) {
             log_error(SEM_ERR_IDENT_DUPLICATE);
             log_error(name);
             log_error("\n");
             return -1;
         }
     }
-    if (scope->count >= SEM_MAX_SYMBOLS) {
+    if (state->symbol_count - scope->start >= scope->limit ||
+        state->symbol_count >= SEM_MAX_ACTIVE_SYMBOLS) {
         log_error(SEM_ERR_SYMBOL_OVERFLOW);
         return -1;
     }
-    scope->symbols[scope->count].name = name;
-    scope->symbols[scope->count].kind = kind;
+    semantic_symbol_t* symbol = &state->symbols[state->symbol_count];
+    symbol->name = name;
+    symbol->kind = kind;
     if (type) {
-        scope->symbols[scope->count].type = *type;
+        symbol->type = *type;
     } else {
-        semantic_type_clear(&scope->symbols[scope->count].type);
+        semantic_type_clear(&symbol->type);
     }
-    scope->symbols[scope->count].param_count = 0;
+    symbol->param_count = 0;
     if (kind == SEM_SYMBOL_FUNC && param_count > 0) {
         if (param_count > SEM_MAX_PARAMS) {
             log_error(SEM_ERR_PARAM_OVERFLOW);
             return -1;
         }
-        scope->symbols[scope->count].param_count = param_count;
+        symbol->param_count = param_count;
         for (uint8_t i = 0; i < param_count; i++) {
-            scope->symbols[scope->count].params[i] = params[i];
+            symbol->params[i] = params[i];
         }
     }
-    scope->count++;
+    state->symbol_count++;
     return 0;
 }
 
@@ -275,13 +280,8 @@ static int8_t semantic_scope_add_func(semantic_state_t* state, const char* name,
 static const semantic_symbol_t* semantic_scope_lookup(const semantic_state_t* state,
                                                       const char* name) {
     if (!state || !name || !*name) return NULL;
-    for (int8_t depth = (int8_t)state->scope_depth - 1; depth >= 0; depth--) {
-        const semantic_scope_t* scope = &state->scopes[depth];
-        for (uint8_t i = 0; i < scope->count; i++) {
-            if (str_cmp(scope->symbols[i].name, name) == 0) {
-                return &scope->symbols[i];
-            }
-        }
+    for (uint16_t i = state->symbol_count; i > 0; i--) {
+        if (str_cmp(state->symbols[i - 1].name, name) == 0) return &state->symbols[i - 1];
     }
     return NULL;
 }
@@ -361,6 +361,23 @@ static int8_t semantic_check_gotos(const semantic_ctx_t* ctx) {
     return 0;
 }
 
+static int8_t semantic_check_control_body(uint8_t loop_depth, semantic_state_t* state) {
+    uint8_t tag = ast_read_u8();
+    /* The parser also accepts a single declaration as a controlled statement. */
+    if (tag == AST_TAG_VAR_DECL && state && semantic_scope_push(state) < 0) return -1;
+    int8_t result = semantic_check_tag_with_lvalue(tag, loop_depth, state, NULL, NULL, NULL);
+    if (tag == AST_TAG_VAR_DECL && state) semantic_scope_pop(state);
+    return result;
+}
+
+static int8_t semantic_check_block_contents(uint8_t loop_depth, semantic_state_t* state) {
+    uint16_t count = ast_read_u16();
+    for (uint16_t i = 0; i < count; i++) {
+        if (semantic_check_node_with_lvalue(loop_depth, state, NULL, NULL, NULL) < 0) return -1;
+    }
+    return 0;
+}
+
 /* Labels/gotos belong to a function. Keeping this context out of the recursive
  * node dispatcher prevents SDCC reserving 386 bytes again for every expression. */
 static int8_t semantic_check_function(semantic_state_t* state) {
@@ -390,6 +407,8 @@ static int8_t semantic_check_function(semantic_state_t* state) {
     }
     if (state) {
         if (semantic_scope_push(state) < 0) return -1;
+        /* Parameters and outer declarations share a scope, with capacity for both. */
+        state->scopes[state->scope_depth - 1].limit += param_count;
         state->in_function = 1;
         state->label_ctx = &local_ctx;
         state->return_type = semantic_type_make(base, depth, array_len);
@@ -398,7 +417,7 @@ static int8_t semantic_check_function(semantic_state_t* state) {
     for (uint8_t i = 0; i < param_count; i++) {
         if (semantic_check_node_with_lvalue(0, state, NULL, NULL, NULL) < 0) return -1;
     }
-    if (semantic_check_node_with_lvalue(0, state, NULL, NULL, NULL) < 0) return -1;
+    if (ast_read_u8() != AST_TAG_COMPOUND_STMT || semantic_check_block_contents(0, state) < 0) return -1;
     if (state) {
         semantic_scope_pop(state);
         state->in_function = prev_in_function;
@@ -470,16 +489,10 @@ static int8_t semantic_check_tag_with_lvalue(
             return 0;
         }
         case AST_TAG_COMPOUND_STMT: {
-            uint16_t stmt_count = ast_read_u16();
             if (state && semantic_scope_push(state) < 0) return -1;
-            for (uint16_t i = 0; i < stmt_count; i++) {
-                if (semantic_check_node_with_lvalue(loop_depth, state, NULL, NULL, NULL) < 0) {
-                    if (state) semantic_scope_pop(state);
-                    return -1;
-                }
-            }
+            int8_t result = semantic_check_block_contents(loop_depth, state);
             if (state) semantic_scope_pop(state);
-            return 0;
+            return result;
         }
         case AST_TAG_RETURN_STMT: {
             uint8_t has_expr = ast_read_u8();
@@ -548,9 +561,9 @@ static int8_t semantic_check_tag_with_lvalue(
                 log_error(SEM_ERR_INVALID_CONDITION);
                 return -1;
             }
-            if (semantic_check_node_with_lvalue(loop_depth, state, NULL, NULL, NULL) < 0) return -1;
+            if (semantic_check_control_body(loop_depth, state) < 0) return -1;
             if (has_else) {
-                return semantic_check_node_with_lvalue(loop_depth, state, NULL, NULL, NULL);
+                return semantic_check_control_body(loop_depth, state);
             }
             return 0;
         }
@@ -563,15 +576,19 @@ static int8_t semantic_check_tag_with_lvalue(
                 log_error(SEM_ERR_INVALID_CONDITION);
                 return -1;
             }
-            return semantic_check_node_with_lvalue((uint8_t)(loop_depth + 1),
-                                                   state, NULL, NULL, NULL);
+            return semantic_check_control_body((uint8_t)(loop_depth + 1), state);
         }
         case AST_TAG_FOR_STMT: {
             uint8_t has_init = ast_read_u8();
             uint8_t has_cond = ast_read_u8();
             uint8_t has_inc = ast_read_u8();
-            if (has_init && semantic_check_node_with_lvalue(loop_depth, state,
-                                                            NULL, NULL, NULL) < 0) return -1;
+            bool declared = false;
+            if (has_init) {
+                uint8_t init_tag = ast_read_u8();
+                declared = init_tag == AST_TAG_VAR_DECL;
+                if (declared && state && semantic_scope_push(state) < 0) return -1;
+                if (semantic_check_tag_with_lvalue(init_tag, loop_depth, state, NULL, NULL, NULL) < 0) return -1;
+            }
             if (has_cond) {
                 semantic_type_t cond_type;
                 if (semantic_check_node_with_lvalue(loop_depth, state,
@@ -584,8 +601,9 @@ static int8_t semantic_check_tag_with_lvalue(
             }
             if (has_inc && semantic_check_node_with_lvalue(loop_depth, state,
                                                            NULL, NULL, NULL) < 0) return -1;
-            return semantic_check_node_with_lvalue((uint8_t)(loop_depth + 1),
-                                                   state, NULL, NULL, NULL);
+            int8_t result = semantic_check_control_body((uint8_t)(loop_depth + 1), state);
+            if (declared && state) semantic_scope_pop(state);
+            return result;
         }
         case AST_TAG_ASSIGN: {
             semantic_type_t left_type;

@@ -28,6 +28,7 @@ TEST_CASES = {
     "semantic": "semantic", "ternary": "parse", "unary": 0xAA,
     "while": 0x0A, "zealos": 0xEA, "literals": 0xA7, "bad_literal": "parse",
     "builtinret": 56, "builtincount": "semantic", "builtintype": "semantic", "builtinvoid": "semantic",
+    "scopes": 59, "loopdecl": 1, "forleak": "semantic", "paramdup": "semantic", "voidobj": "parse",
     "signedops": 58, "symbols": 57, "expr_stmt": 2, "precedence": 43,
     "product": 44, "index16": 45, "bigglobal": 46,
     "exprwidth": 50, "callwidth": 47, "forward": 48,
@@ -54,6 +55,8 @@ def rejection_diagnostic(name, stage):
     if stage == "semantic" and name in ("builtincount", "builtintype", "builtinvoid"):
         return {"builtincount": "Argument count mismatch", "builtintype": "Argument type mismatch",
                 "builtinvoid": "Void value not allowed"}[name]
+    if stage == "semantic" and name in ("forleak", "paramdup"):
+        return {"forleak": "Undefined identifier: i", "paramdup": "Duplicate identifier: x"}[name]
     return REJECTION_DIAGNOSTICS[stage]
 
 

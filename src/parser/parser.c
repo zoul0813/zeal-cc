@@ -301,19 +301,19 @@ static int8_t parse_array_suffix(uint16_t* out_len, bool allow_unsized) {
     return 1;
 }
 
-static type_t* parse_array_type(
+static type_t* parse_object_type(
     type_t* base,
     uint16_t array_len,
     int8_t array_suffix,
     bool as_pointer) {
-    if (array_suffix <= 0) return base;
-    if (parser_check(TOK_LBRACKET)) {
-        parser_error_current("Only single-dimension arrays supported");
+    if (base->kind == TYPE_VOID) {
+        parser_error_current(array_suffix ? ERR_ARRAY_VOID : "Object cannot have void type");
         type_destroy(base);
         return NULL;
     }
-    if (base->kind == TYPE_VOID) {
-        parser_error_current(ERR_ARRAY_VOID);
+    if (array_suffix <= 0) return base;
+    if (parser_check(TOK_LBRACKET)) {
+        parser_error_current("Only single-dimension arrays supported");
         type_destroy(base);
         return NULL;
     }
@@ -347,7 +347,7 @@ static ast_node_t* parse_variable_decl_after_name(
         cc_free(name);
         return NULL;
     }
-    var_type = parse_array_type(var_type, array_len, array_suffix, false);
+    var_type = parse_object_type(var_type, array_len, array_suffix, false);
     if (!var_type) {
         cc_free(name);
         return NULL;
@@ -1044,7 +1044,7 @@ static ast_node_t* parse_parameter(void) {
         ast_node_destroy(param);
         return NULL;
     }
-    var_type = parse_array_type(var_type, array_len, array_suffix, true);
+    var_type = parse_object_type(var_type, array_len, array_suffix, true);
     if (!var_type) {
         cc_free(name);
         ast_node_destroy(param);

@@ -149,23 +149,33 @@ class SafetyTests(unittest.TestCase):
                 self.assertNotIn('AddressSanitizer', proc.stderr)
 
     def test_codegen_over_capacity_tables_remain_memory_safe(self):
-        # Two structurally valid 33-declaration blocks exceed semantic scope
-        # capacity (32) and the flattened codegen local table (64).
-        declarations = [b'\x03'+U16(i+1)+b'\x81\x00\x00\x00\x00' for i in range(66)]
-        blocks = [b'\x04'+U16(33)+b''.join(declarations[i:i+33]) for i in (0,33)]
-        body = b'\x01'+U16(1)+b'\x02'+U16(0)+b'\x81\x00\x00\x00\x00'
-        body += b'\x04'+U16(3)+b''.join(blocks)+b'\x05\x01\x12'+U16(0)
-        strings = [b'main', *[f'v{i}'.encode() for i in range(66)]]
-        data = b'ZAST'+b'\x01\x00'+U16(0)+U16(73)+U16(len(strings))+struct.pack('<I',16+len(body))
-        data += body+b''.join(U16(len(value))+value for value in strings)
-        path = self.work/'capacity.ast'
-        path.write_bytes(data)
-        proc = self.run_stage('semantic',path,expected=1)
-        self.assertIn('Too many',proc.stdout+proc.stderr)
-        proc = subprocess.run([self.work/'codegen',path,self.work/'capacity.asm'],cwd=ROOT,env=self.env,capture_output=True,text=True,timeout=10)
-        self.assertIn(proc.returncode,(0,1),proc.stdout+proc.stderr)
-        self.assertNotIn('runtime error:',proc.stderr)
-        self.assertNotIn('AddressSanitizer',proc.stderr)
+        # Each block fits the semantic limit. Nesting keeps 66 byte slots live.
+        blocks = [''.join(f'char v{i};' for i in range(start, start + 22))
+                  for start in (0, 22, 44)]
+        nested = '{'.join(blocks) + '}}'
+        ast = self.parse('int main(){' + nested + 'return 0;}')
+        self.run_stage('semantic', ast)
+        proc = self.run_stage('codegen', ast, self.work/'capacity.asm', expected=1)
+        self.assertIn('Too many local variables', proc.stdout + proc.stderr)
+
+        # Sibling scopes may reuse the same slots.
+        ast = self.parse('int main(){' + ''.join('{' + block + '}' for block in blocks) + 'return 0;}')
+        self.run_stage('semantic', ast)
+        self.run_stage('codegen', ast, self.work/'capacity.asm')
+
+    def test_semantic_scope_capacity(self):
+        # A binary AST can contain a larger block than the source parser emits.
+        declarations = [bytes([3]) + U16(i + 1) + bytes([0x81, 0, 0, 0, 0]) for i in range(33)]
+        ast = self.work / 'scope-capacity.ast'
+        strings = [b'main', *[f'v{i}'.encode() for i in range(33)]]
+        block = bytes([4]) + U16(33) + b''.join(declarations)
+        function = bytes([2]) + U16(0) + bytes([0x81, 0, 0, 0, 0]) + block
+        body = bytes([1]) + U16(1) + function
+        header = b'ZAST' + bytes([1, 0]) + U16(0) + U16(36) + U16(len(strings))
+        ast.write_bytes(header + struct.pack('<I', 16 + len(body)) + body +
+                        b''.join(U16(len(name)) + name for name in strings))
+        proc = self.run_stage('semantic', ast, expected=1)
+        self.assertIn('Too many symbols in scope', proc.stdout + proc.stderr)
 
     def assert_bad_ast(self, data):
         path = self.work / 'bad.ast'

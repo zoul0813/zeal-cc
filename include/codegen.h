@@ -26,20 +26,12 @@ typedef struct {
     int16_t offset;
     uint8_t elem_size;
     uint8_t flags;
-} codegen_local_t;
+} codegen_variable_t;
 
 typedef struct {
-    const char* name;
-    int16_t offset;
-    uint8_t elem_size;
-    uint8_t flags;
-} codegen_param_t;
-
-typedef struct {
-    const char* name;
-    uint8_t elem_size;
-    uint8_t flags;
-} codegen_global_t;
+    int16_t bytes;
+    codegen_local_count_t count;
+} codegen_scope_t;
 
 typedef struct {
     uint16_t name_index;
@@ -54,17 +46,18 @@ typedef struct {
     uint16_t label_counter;
 
     uint16_t current_function_index;
-    int16_t stack_offset;
-    codegen_local_t locals[64];
-    codegen_local_count_t local_var_count;
-    codegen_param_t params[8];
+    int16_t frame_size;
+    bool layout_only;
+    codegen_scope_t scope;
+    codegen_variable_t locals[64];
+    codegen_variable_t params[8];
     codegen_param_count_t param_count;
     char* function_end_label;
     bool function_return_is_16;
     codegen_function_t functions[64];
     codegen_function_count_t function_count;
 
-    codegen_global_t globals[64];
+    codegen_variable_t globals[64];
     codegen_global_count_t global_count;
 
     const char* string_labels[64];
