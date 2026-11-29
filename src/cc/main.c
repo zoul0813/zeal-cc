@@ -75,6 +75,15 @@ int main(int argc, char **argv) {
     if (!err) err = stage("T:/bin/cc_semantic", AST, 0);
     if (!err) err = stage("T:/bin/cc_codegen", AST, ASM);
     if (!err && !asm_only) err = stage("T:/bin/zealasm", ASM, BIN);
+    if (!err && !asm_only) {
+        /* Zealasm can return success with an empty file after a label error. */
+        zos_stat_t info;
+        err = stat(BIN, &info);
+        if (err || !info.s_size) {
+            put_s("cc: missing or empty assembler output\n");
+            if (!err) err = ERR_FAILURE;
+        }
+    }
     if (!err) {
         err = publish(asm_only ? ASM : BIN, dst, &keep_backup);
         if (err) { put_s("cc: could not publish output, status "); put_u8(err); put_s("\n"); }

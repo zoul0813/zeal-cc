@@ -329,6 +329,14 @@ def check_driver_failures(work, batch):
     if saved.read_bytes() != asm:
         raise ValueError("ZealFS output differs from HostFS assembly")
 
+    # The bundled assembler can signal success after failing to resolve main.
+    source.write_text("int helper() { return 1; }\n")
+    guest.script(work, ["cd h:/tests", "cc simple_return.c", ": echo ASM-REJECTED"])
+    status, log = batch(work, "empty-executable")
+    if (status or "ASM-REJECTED" not in log.splitlines() or output.read_bytes() != rebuilt
+            or (host / "tests/cc-work").exists()):
+        raise ValueError("Failed assembly replaced the last successful binary")
+
     source.write_text("int main( {\n")
     guest.script(work, ["cd h:/tests", "cc simple_return.c", ": echo REJECTED"])
     status, log = batch(work, "rejected-rebuild")
