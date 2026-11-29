@@ -855,12 +855,9 @@ _getchar_reset:
 
 
 
-; int _putchar(int c)
-; Print a character on the standard output. Output is buffered.
-; Parameters:
-;   HL - Character to print
-; Returns:
-;   DE - Character printed, EOF on error
+; int putchar(int c) prints a buffered character.
+; zeal-cc passes c on the stack and receives the character or EOF in HL.
+; _putchar takes c in HL and returns the same result in DE.
 putchar:
     push ix
     ld ix, 0
@@ -868,6 +865,9 @@ putchar:
     ld l, (ix+4)
     ld h, (ix+5)
     pop ix
+    call _putchar
+    ex de, hl
+    ret
 _putchar:
     ; Store the character to print in E, ignore high byte
     ld d, 0
@@ -923,14 +923,14 @@ _putchar_error:
     ret
 
 
-; int fflush_stdout(void);
-; Flush stdout if its buffer is not empty.
-; Parameters:
-;   None
-; Returns:
-;   DE - 0 upon completion, EOF in case of error
+; int fflush_stdout(void) flushes the buffered output.
+; zeal-cc receives 0 or EOF in HL. _fflush_stdout returns it in DE.
 fflush_stdout:
+    call _fflush_stdout
+    ex de, hl
+    ret
 _fflush_stdout:
+    ld de, 0
     ; If we have nothing in the buffer, there is nothing to flush
     ld a, (_putchar_idx)
     or a
@@ -939,9 +939,6 @@ _fflush_stdout:
     ld c, a
     xor a
     ld b, a
-    ; Return value in DE will be kept, set it to 0
-    ld d, a
-    ld e, a
     jr _putchar_flush
 
 

@@ -1,6 +1,6 @@
 #include "semantic.h"
 
-#include "ast_format.h"
+#include "builtin.h"
 #include "ast_io.h"
 #include "cc_compat.h"
 #include "target.h"
@@ -87,26 +87,6 @@ typedef struct {
 } semantic_state_t;
 
 static semantic_state_t g_semantic_state;
-
-static const char* builtin_funcs[] = {
-    "putchar",
-    "fflush_stdout",
-    "open",
-    "read",
-    "close",
-    "exit",
-    NULL
-};
-
-static uint8_t semantic_is_builtin_function(const char* name) {
-    if (!name || !*name) return 0;
-    for (uint8_t i = 0; builtin_funcs[i]; i++) {
-        if (str_cmp(builtin_funcs[i], name) == 0) {
-            return 1;
-        }
-    }
-    return 0;
-}
 
 static void semantic_type_clear(semantic_type_t* type) {
     if (!type) return;
@@ -641,8 +621,8 @@ static int8_t semantic_check_tag_with_lvalue(
             uint16_t name_index = ast_read_u16();
             const char* name = ast_reader_string(name_index);
             const semantic_symbol_t* sym = state ? semantic_scope_lookup(state, name) : NULL;
-            uint8_t is_builtin = semantic_is_builtin_function(name);
-            if (state && !sym && !is_builtin) {
+            const builtin_signature_t* builtin = sym || !name ? NULL : builtin_lookup(name);
+            if (state && !sym && !builtin) {
                 log_error(SEM_ERR_FUNC_UNDEFINED);
                 log_error(name);
                 log_error("\n");
@@ -655,7 +635,8 @@ static int8_t semantic_check_tag_with_lvalue(
                 return -1;
             }
             arg_count = ast_read_u8();
-            if (sym && sym->param_count != arg_count) {
+            if ((sym && sym->param_count != arg_count) ||
+                (builtin && builtin->param_count != arg_count)) {
                 log_error(SEM_ERR_CALL_ARG_COUNT);
                 return -1;
             }
@@ -669,8 +650,11 @@ static int8_t semantic_check_tag_with_lvalue(
                     log_error(SEM_ERR_VOID_VALUE);
                     return -1;
                 }
-                if (sym && i < sym->param_count) {
-                    if (!semantic_type_can_convert(&sym->params[i], arg_type, arg_const_zero)) {
+                if (sym || builtin) {
+                    semantic_type_t param;
+                    if (sym) param = sym->params[i];
+                    else param = semantic_type_make(builtin->params[i].base, builtin->params[i].depth, 0);
+                    if (!semantic_type_can_convert(&param, arg_type, arg_const_zero)) {
                         log_error(SEM_ERR_CALL_ARG_TYPE);
                         return -1;
                     }
@@ -679,6 +663,8 @@ static int8_t semantic_check_tag_with_lvalue(
             if (out_type) {
                 if (sym) {
                     *out_type = sym->type;
+                } else if (builtin) {
+                    *out_type = semantic_type_make(builtin->return_base, 0, 0);
                 } else {
                     *out_type = semantic_type_make(AST_BASE_INT, 0, 0);
                 }

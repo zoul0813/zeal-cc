@@ -1,6 +1,6 @@
 #include "codegen.h"
 
-#include "ast_format.h"
+#include "builtin.h"
 #include "ast_io.h"
 #include "ast_reader.h"
 #include "common.h"
@@ -1361,6 +1361,11 @@ static bool codegen_stream_type_is_16bit(uint8_t base, uint8_t depth) {
 static uint8_t codegen_function_return_flags(uint16_t name_index) {
     for (codegen_function_count_t i = 0; i < gen->function_count; i++) {
         if (gen->functions[i].name_index == name_index) return gen->functions[i].return_flags;
+    }
+    const builtin_signature_t* builtin = builtin_lookup(ast_reader_string(name_index));
+    if (builtin) {
+        if (builtin->return_base == AST_BASE_INT) return CG_FLAG_IS_16;
+        if (builtin->return_base == AST_BASE_CHAR) return CG_FLAG_IS_SIGNED;
     }
     return false;
 }
