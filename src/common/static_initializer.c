@@ -23,7 +23,7 @@ static int8_t binary(uint8_t op, integer_t* left, const integer_t* right, bool e
         case OP_SHL:
         case OP_SHR:
             if (b >= 16) return evaluated ? -1 : 0;
-            left->bits = op == OP_SHL ? (unsigned)a << b : a >> b;
+            left->bits = op == OP_SHL ? (unsigned)a << b : (unsigned)a >> b;
             break;
         case OP_DIV:
         case OP_MOD: {
