@@ -266,7 +266,7 @@ static int8_t ast_write_identifier(const ast_node_t* node) {
 }
 
 static int8_t ast_write_constant(const ast_node_t* node) {
-    ast_write_u8(writer->out, AST_TAG_CONSTANT);
+    ast_write_u8(writer->out, node->data.constant.is_unsigned ? AST_TAG_UNSIGNED_CONSTANT : AST_TAG_CONSTANT);
     ast_write_i16(writer->out, node->data.constant.int_value);
     return 0;
 }

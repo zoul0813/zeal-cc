@@ -121,31 +121,16 @@ static void log_string(uint16_t index) {
 
 static int8_t dump_node_stream(uint16_t depth);
 
-static int8_t dump_constant(int16_t value) {
-    char buf[16];
-    uint16_t i = 0;
-    if (value == 0) {
-        buf[i++] = '0';
-    } else {
-        uint8_t neg = 0;
-        if (value < 0) {
-            neg = 1;
-            value = -value;
-        }
-        char tmp[16];
-        uint16_t j = 0;
-        while (value > 0 && j < (uint16_t)sizeof(tmp)) {
-            tmp[j++] = '0' + (value % 10);
-            value /= 10;
-        }
-        if (neg) buf[i++] = '-';
-        while (j > 0) {
-            buf[i++] = tmp[--j];
-        }
-    }
-    buf[i] = '\0';
-    log_msg("AST_CONSTANT (value=");
-    log_msg(buf);
+static int8_t dump_constant(uint16_t value, bool is_unsigned) {
+    char buf[6];
+    uint8_t pos = sizeof(buf) - 1;
+    buf[pos] = '\0';
+    do {
+        buf[--pos] = '0' + value % 10;
+        value /= 10;
+    } while (value);
+    log_msg(is_unsigned ? "AST_UNSIGNED_CONSTANT (value=" : "AST_CONSTANT (value=");
+    log_msg(buf + pos);
     log_msg(")\n");
     return 0;
 }
@@ -288,9 +273,10 @@ static int8_t dump_node_stream(uint16_t depth) {
             log_msg(ast_reader_string(u16) ? ast_reader_string(u16) : "null");
             log_msg(")\n");
             return 0;
+        case AST_TAG_UNSIGNED_CONSTANT:
         case AST_TAG_CONSTANT:
             i16 = ast_read_i16();
-            return dump_constant(i16);
+            return dump_constant((uint16_t)i16, tag == AST_TAG_UNSIGNED_CONSTANT);
         case AST_TAG_STRING_LITERAL:
             u16 = ast_read_u16();
             log_msg("AST_STRING_LITERAL (value=");

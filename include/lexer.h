@@ -109,6 +109,7 @@ struct token {
     uint16_t line;
     uint16_t column;
     int16_t int_val;
+    bool unsigned_literal;
     token_t* next;
 };
 

@@ -7,7 +7,7 @@ enum { NODE_ANY, NODE_DECL, NODE_STMT, NODE_EXPR, NODE_PARAM, NODE_BODY, NODE_IN
 static int8_t walk(uint8_t tag, uint8_t kind);
 
 static bool expression_tag(uint8_t tag) {
-    return tag >= AST_TAG_ASSIGN && tag <= AST_TAG_ARRAY_ACCESS;
+    return tag >= AST_TAG_ASSIGN && tag <= AST_TAG_UNSIGNED_CONSTANT;
 }
 
 static int8_t node(uint8_t kind) {
@@ -96,6 +96,7 @@ static int8_t payload(uint8_t tag, uint8_t kind) {
         case AST_TAG_UNARY_OP:
             if (ast_read_u8() > OP_POSTDEC) return -1;
             return node(NODE_EXPR);
+        case AST_TAG_UNSIGNED_CONSTANT:
         case AST_TAG_CONSTANT:
             (void)ast_read_i16();
             return 0;
@@ -111,7 +112,7 @@ static int8_t payload(uint8_t tag, uint8_t kind) {
 }
 
 static int8_t walk(uint8_t tag, uint8_t kind) {
-    if (!ast || tag < AST_TAG_PROGRAM || tag > AST_TAG_ARRAY_ACCESS ||
+    if (!ast || tag < AST_TAG_PROGRAM || tag > AST_TAG_UNSIGNED_CONSTANT ||
         ast->walk_depth >= AST_MAX_DEPTH || reader_tell(reader) > ast->string_table_offset) return -1;
     if (tag == AST_TAG_PROGRAM && ast->walk_depth != 0) return -1;
     if (kind == NODE_DECL && tag != AST_TAG_FUNCTION && tag != AST_TAG_VAR_DECL) return -1;

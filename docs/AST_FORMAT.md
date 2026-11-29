@@ -51,39 +51,41 @@ Node Tags and Payloads (explicit IDs, not tied to `ast_node_type_t` enum values)
 - AST_RETURN_STMT (tag = 5)
   - has_expr: u8 (0/1)
   - children: expr node if present
-- AST_IF_STMT (tag = 6)
+- AST_BREAK_STMT (tag = 6) and AST_CONTINUE_STMT (tag = 7) have no payload.
+- AST_GOTO_STMT (tag = 8) and AST_LABEL_STMT (tag = 9) carry a u16 label name index.
+- AST_IF_STMT (tag = 10)
   - has_else: u8 (0/1)
   - children: condition, then_branch, else_branch (if present)
-- AST_WHILE_STMT (tag = 7)
+- AST_WHILE_STMT (tag = 11)
   - children: condition, body
-- AST_FOR_STMT (tag = 8)
+- AST_FOR_STMT (tag = 12)
   - has_init: u8 (0/1)
   - has_cond: u8 (0/1)
   - has_inc: u8 (0/1)
   - children: init (if present), cond (if present), inc (if present), body
-- AST_ASSIGN (tag = 9)
+- AST_ASSIGN (tag = 13)
   - children: lvalue, rvalue
-- AST_CALL (tag = 10)
+- AST_CALL (tag = 14)
   - name_index: u16
   - arg_count: u8
   - children: `arg_count` args
-- AST_BINARY_OP (tag = 11)
+- AST_BINARY_OP (tag = 15)
   - op: u8
   - children: left, right
-- AST_UNARY_OP (tag = 12)
+- AST_UNARY_OP (tag = 16)
   - op: u8
   - children: operand
-- AST_IDENTIFIER (tag = 13)
+- AST_IDENTIFIER (tag = 17)
   - name_index: u16
-- AST_CONSTANT (tag = 14)
-  - value: i16 (current compiler emits 8/16-bit values only)
-- AST_STRING_LITERAL (tag = 15)
+- AST_CONSTANT (tag = 18) and AST_UNSIGNED_CONSTANT (tag = 21)
+  - Both store a 16-bit little-endian value. The parser emits tag 21 for a U suffix or a magnitude above 32767. Older files with tag 18 retain their value bits. Reparse older source to recover U suffixes on values below 32768. Older readers reject the new tag as unknown.
+- AST_STRING_LITERAL (tag = 19)
   - value_index: u16
-- AST_ARRAY_ACCESS (tag = 16)
+- AST_ARRAY_ACCESS (tag = 20)
   - children: base, index
 
 Type Encoding (type_encoding)
-- base: u8 (1 = int, 2 = char, 3 = void)
+- base: u8 (1 = int, 2 = char, 3 = void). Bit 7 (0x80) marks an unsigned base type.
 - pointer_depth: u8 (0 for non-pointer, 1 for *, 2 for **, etc.)
 
 Operator Encoding (op)

@@ -154,6 +154,7 @@ static token_t* token_create(token_type_t type, const char* value, uint16_t line
     token->column = column;
     token->next = NULL;
     token->int_val = 0;
+    token->unsigned_literal = false;
     token->value = NULL;
 
     if (type == TOK_IDENTIFIER || type == TOK_STRING) {
@@ -206,8 +207,8 @@ static token_t* lexer_read_number(void) {
         lexer_advance();
     }
     if (!digits) return lexer_error("Expected digits after numeric prefix", line, column);
-    /* The implemented integer model is unsigned by default; long/float suffixes are unsupported. */
-    if (lexer->current_char == 'u' || lexer->current_char == 'U') {
+    bool suffix = lexer->current_char == 'u' || lexer->current_char == 'U';
+    if (suffix) {
         if (++length >= MAX_TOKEN_LENGTH) return lexer_error("Numeric token too long", line, column);
         lexer_advance();
     }
@@ -215,7 +216,10 @@ static token_t* lexer_read_number(void) {
         return lexer_error("Invalid or unsupported integer literal", line, column);
     }
     token_t* token = token_create(TOK_NUMBER, NULL, line, column);
-    if (token) token->int_val = (int16_t)value;
+    if (token) {
+        token->int_val = (int16_t)value;
+        token->unsigned_literal = suffix || value > INT16_MAX;
+    }
     return token;
 }
 

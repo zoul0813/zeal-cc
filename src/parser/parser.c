@@ -460,11 +460,13 @@ static ast_node_t* parse_primary(void) {
             base = node;
         }
     } else if (tok->type == TOK_NUMBER) {
+        bool is_unsigned = tok->unsigned_literal;
         int16_t value = tok->int_val;
         parser_advance();
         ast_node_t* node = ast_node_create(AST_CONSTANT);
         if (node) {
             node->data.constant.int_value = value;
+            node->data.constant.is_unsigned = is_unsigned;
         }
         base = node;
     } else if (tok->type == TOK_CHAR) {

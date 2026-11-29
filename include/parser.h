@@ -129,6 +129,7 @@ struct ast_node {
         
         struct {
             int16_t int_value;
+            bool is_unsigned;
         } constant;
         
         struct {

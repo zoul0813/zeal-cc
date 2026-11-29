@@ -702,7 +702,11 @@ static int8_t semantic_check_tag_with_lvalue(
                         log_error(SEM_ERR_TYPE_MISMATCH);
                         return -1;
                     }
-                    if (out_type) *out_type = semantic_type_numeric_result(&left_type, &right_type);
+                    if (out_type) {
+                        if (op == OP_SHL || op == OP_SHR)
+                            *out_type = semantic_type_make(semantic_promoted_base(&left_type), 0, 0);
+                        else *out_type = semantic_type_numeric_result(&left_type, &right_type);
+                    }
                     return 0;
                 }
                 if (op == OP_LAND || op == OP_LOR) {
@@ -840,9 +844,12 @@ static int8_t semantic_check_tag_with_lvalue(
             if (out_lvalue) *out_lvalue = 1;
             return 0;
         }
+        case AST_TAG_UNSIGNED_CONSTANT:
         case AST_TAG_CONSTANT: {
             int16_t value = ast_read_i16();
-            if (out_type) *out_type = semantic_type_make(AST_BASE_INT, 0, 0);
+            uint8_t base = AST_BASE_INT;
+            if (tag == AST_TAG_UNSIGNED_CONSTANT || value < 0) base |= AST_BASE_FLAG_UNSIGNED;
+            if (out_type) *out_type = semantic_type_make(base, 0, 0);
             if (out_const_zero && value == 0) *out_const_zero = 1;
             return 0;
         }
@@ -864,7 +871,7 @@ static int8_t semantic_check_tag_with_lvalue(
             if (semantic_check_tag_with_lvalue(base_tag, loop_depth, state,
                                                &base_type, NULL, NULL) < 0) return -1;
             index_tag = ast_read_u8();
-            if (index_tag == AST_TAG_CONSTANT) {
+            if (AST_IS_CONSTANT(index_tag)) {
                 index_value = ast_read_i16();
                 index_is_const = 1;
                 index_type = semantic_type_make(AST_BASE_INT, 0, 0);

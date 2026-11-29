@@ -75,3 +75,43 @@ __mod_hl_de_l:
 __mod_hl_de_d:
     add hl, de
     ret
+
+; Signed division truncates toward zero. The remainder takes the dividend sign.
+__sdiv_hl_de:
+    ld a, h
+    xor d
+    push af
+    call __abs_pair
+    call __div_hl_de
+    jr __signed_result
+
+__smod_hl_de:
+    ld a, h
+    push af
+    call __abs_pair
+    call __mod_hl_de
+__signed_result:
+    pop af
+    bit 7, a
+    ret z
+    jp __neg_hl
+
+; Unsigned magnitudes include 0x8000 for the most negative signed word.
+__abs_pair:
+    bit 7, h
+    call nz, __neg_hl
+    bit 7, d
+    ret z
+    ex de, hl
+    call __neg_hl
+    ex de, hl
+    ret
+
+__neg_hl:
+    xor a
+    sub l
+    ld l, a
+    sbc a, a
+    sub h
+    ld h, a
+    ret

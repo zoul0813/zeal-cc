@@ -78,14 +78,28 @@ class SafetyTests(unittest.TestCase):
             checker['check_maps'](maps)
 
     def test_valid_integer_boundaries(self):
-        for text, value in [('0', 0), ('010', 8), ('0177777', 65535), ('65535u', 65535), ('0XFFFFU', 65535), ('32768', 32768), ('0x7fff', 32767)]:
+        for text, value in [('0', 0), ('010', 8), ('2U', 2), ('0177777', 65535), ('65535u', 65535), ('0XFFFFU', 65535), ('32768', 32768), ('0x7fff', 32767)]:
             with self.subTest(literal=text):
                 ast = self.parse(f'int main(){{return {text};}}')
                 data = ast.read_bytes()
                 end = struct.unpack_from('<I', data, 12)[0]
-                self.assertTrue(data[16:end].endswith(b'\x12' + U16(value)))
+                tag = 21 if text.lower().endswith('u') or value > 32767 else 18
+                self.assertTrue(data[16:end].endswith(bytes([tag]) + U16(value)))
                 self.run_stage('semantic', ast)
                 self.run_stage('codegen', ast, self.work / 'out.asm')
+
+    def test_legacy_and_unsigned_constant_tags(self):
+        ast = self.work / 'constant.ast'
+        asm = self.work / 'constant.asm'
+        # Both spellings of 65535 / 2 must call unsigned division.
+        for tag, label in [(18, 'AST_CONSTANT'), (21, 'AST_UNSIGNED_CONSTANT')]:
+            expr = bytes([15, 3, tag]) + U16(65535) + bytes([18]) + U16(2)
+            ast.write_bytes(ast_program(expr, expression_nodes=3))
+            self.assertIn(f'{label} (value=65535)', self.run_stage('dump', ast).stdout)
+            self.run_stage('semantic', ast)
+            self.run_stage('codegen', ast, asm)
+            body = asm.read_text().split('main:\n', 1)[1].split('ret\n', 1)[0]
+            self.assertIn('call __div_hl_de', body)
 
     def test_malformed_or_unsupported_literals(self):
         cases = ['65536', '0x10000', '0200000', '08', '0x', '0xg', '1.9', '1e+2', '1uU', '1L', '1f', '123abc', '9'*46+'e+', '9'*200, '0'*100]
