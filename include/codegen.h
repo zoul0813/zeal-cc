@@ -59,7 +59,7 @@ typedef struct {
     codegen_variable_t locals[64];
     codegen_variable_t params[8];
     codegen_param_count_t param_count;
-    char* function_end_label;
+    uint16_t function_end_label;
     bool function_return_is_16;
     codegen_function_t functions[64];
     codegen_function_count_t function_count;
@@ -71,8 +71,8 @@ typedef struct {
     char* string_literals[64];
     codegen_string_count_t string_count;
 
-    char* loop_break_labels[8];
-    char* loop_continue_labels[8];
+    uint16_t loop_break_labels[8];
+    uint16_t loop_continue_labels[8];
     uint8_t loop_depth;
 } codegen_t;
 
@@ -83,6 +83,5 @@ cc_error_t codegen_generate_stream(void);
 
 /* Helper functions */
 void codegen_emit(const char* fmt);
-char* codegen_new_label(void);
 char* codegen_new_string_label(void);
 #endif /* CODEGEN_H */

@@ -186,27 +186,20 @@ static void codegen_emit_stack_adjust(int16_t offset, bool subtract) {
     codegen_emit("  ld sp, hl\n");
 }
 
-static void codegen_emit_label(const char* label) {
-    if (!label) return;
-    codegen_emit(label);
+/* Control-flow labels survive recursive emission as values. */
+static uint16_t codegen_new_label(void) {
+    return gen->label_counter++;
+}
+
+static void codegen_emit_label(uint16_t label) {
+    codegen_emit_symbol_id("_l", label);
     codegen_emit(CG_STR_COLON);
 }
 
-static void codegen_emit_jump(const char* prefix, const char* label) {
-    if (!prefix || !label) return;
+static void codegen_emit_jump(const char* prefix, uint16_t label) {
     codegen_emit(prefix);
-    codegen_emit(label);
+    codegen_emit_symbol_id("_l", label);
     codegen_emit(CG_STR_NL);
-}
-
-static char* codegen_loop_break_label(void) {
-    if (gen->loop_depth == 0) return NULL;
-    return gen->loop_break_labels[gen->loop_depth - 1];
-}
-
-static char* codegen_loop_continue_label(void) {
-    if (gen->loop_depth == 0) return NULL;
-    return gen->loop_continue_labels[gen->loop_depth - 1];
 }
 
 static void codegen_emit_string_literal(const char* value) {
@@ -532,12 +525,6 @@ static void codegen_emit_ix_offset(int16_t offset) {
     codegen_emit_hex((uint8_t)offset);
 }
 
-static char* codegen_new_label_persist(void) {
-    char* tmp = codegen_new_label();
-    char* out = cc_strdup(tmp);
-    return out ? out : tmp;
-}
-
 static const char* codegen_get_string_label(const char* value) {
     if (!value) return NULL;
     for (codegen_string_count_t i = 0; i < gen->string_count; i++) {
@@ -603,11 +590,6 @@ void codegen_emit(const char* fmt) {
     }
 }
 
-char* codegen_new_label(void) {
-    static char labels[8][16];
-    static uint8_t slot = 0;
-    return codegen_format_label(labels, &slot, 'l', gen->label_counter++);
-}
 
 char* codegen_new_string_label(void) {
     static char labels[8][16];
@@ -623,10 +605,10 @@ static bool codegen_op_is_compare(uint8_t op) {
 
 static void codegen_emit_compare(const char* jump1, const char* jump2,
                                  bool output_in_hl, bool use_set_label) {
-    char* end = codegen_new_label();
+    uint16_t end = codegen_new_label();
     codegen_emit(output_in_hl ? CG_STR_LD_HL_ZERO : CG_STR_LD_A_ZERO);
     if (use_set_label) {
-        char* set = codegen_new_label();
+        uint16_t set = codegen_new_label();
         if (jump1) {
             codegen_emit_jump(jump1, set);
         }
@@ -758,8 +740,8 @@ static cc_error_t codegen_emit_binary_op_hl(uint8_t op, uint8_t left_tag, bool o
         return CC_OK;
     }
     if (op == OP_SHL || op == OP_SHR) {
-        char* loop_label = codegen_new_label();
-        char* end_label = codegen_new_label();
+        uint16_t loop_label = codegen_new_label();
+        uint16_t end_label = codegen_new_label();
         codegen_emit("  ex de, hl\n");
         codegen_emit(
             "  ld b, e\n"
@@ -779,9 +761,7 @@ static cc_error_t codegen_emit_binary_op_hl(uint8_t op, uint8_t left_tag, bool o
                 "  rra\n"
                 "  ld l, a\n");
         }
-        codegen_emit("  djnz ");
-        codegen_emit(loop_label);
-        codegen_emit(CG_STR_NL);
+        codegen_emit_jump("  djnz ", loop_label);
         codegen_emit_label(end_label);
         g_result_in_hl = true;
         return CC_OK;
@@ -860,28 +840,22 @@ static cc_error_t codegen_statement_return(uint8_t tag) {
 static cc_error_t codegen_statement_break(uint8_t tag) {
     (void)ast;
     (void)tag;
-    char* label = codegen_loop_break_label();
-#if !CC_TRUST_SEMANTIC
-    if (!label) {
+    if (!gen->loop_depth) {
         cc_error("break used outside of loop");
         return CC_ERROR_CODEGEN;
     }
-#endif
-    codegen_emit_jump(CG_STR_JP, label);
+    codegen_emit_jump(CG_STR_JP, gen->loop_break_labels[gen->loop_depth - 1]);
     return CC_OK;
 }
 
 static cc_error_t codegen_statement_continue(uint8_t tag) {
     (void)ast;
     (void)tag;
-    char* label = codegen_loop_continue_label();
-#if !CC_TRUST_SEMANTIC
-    if (!label) {
+    if (!gen->loop_depth) {
         cc_error("continue used outside of loop");
         return CC_ERROR_CODEGEN;
     }
-#endif
-    codegen_emit_jump(CG_STR_JP, label);
+    codegen_emit_jump(CG_STR_JP, gen->loop_continue_labels[gen->loop_depth - 1]);
     return CC_OK;
 }
 
@@ -999,22 +973,15 @@ static cc_error_t codegen_read_condition(void) {
 
 static cc_error_t codegen_statement_if(uint8_t tag) {
     (void)tag;
-    uint8_t has_else = 0;
-    char* else_label = NULL;
-    char* end_label = NULL;
-    has_else = ast_read_u8();
+    uint8_t has_else = ast_read_u8();
     cc_error_t err = codegen_read_condition();
     if (err != CC_OK) return err;
-    else_label = codegen_new_label_persist();
-    if (has_else) {
-        end_label = codegen_new_label_persist();
-    } else {
-        end_label = else_label;
-    }
+    uint16_t else_label = codegen_new_label();
+    uint16_t end_label = has_else ? codegen_new_label() : else_label;
     codegen_emit_jump(CG_STR_JP_Z, else_label);
     err = codegen_read_statement(true);
     if (err != CC_OK) {
-        goto if_cleanup;
+        return err;
     }
     if (has_else) {
         codegen_emit_jump(CG_STR_JP, end_label);
@@ -1023,18 +990,14 @@ static cc_error_t codegen_statement_if(uint8_t tag) {
     if (has_else) {
         err = codegen_read_statement(true);
         if (err != CC_OK) {
-            goto if_cleanup;
+            return err;
         }
         codegen_emit_label(end_label);
     }
-    err = CC_OK;
-if_cleanup:
-    if (else_label) cc_free(else_label);
-    if (has_else && end_label) cc_free(end_label);
-    return err;
+    return CC_OK;
 }
 
-static cc_error_t codegen_loop_body(char* break_label, char* continue_label) {
+static cc_error_t codegen_loop_body(uint16_t break_label, uint16_t continue_label) {
     if (gen->loop_depth >= DIM(gen->loop_break_labels)) {
         cc_error("Loop nesting too deep");
         return CC_ERROR_CODEGEN;
@@ -1049,26 +1012,22 @@ static cc_error_t codegen_loop_body(char* break_label, char* continue_label) {
 
 static cc_error_t codegen_statement_while(uint8_t tag) {
     (void)tag;
-    char* loop_label = codegen_new_label_persist();
-    char* end_label = codegen_new_label_persist();
+    uint16_t loop_label = codegen_new_label();
+    uint16_t end_label = codegen_new_label();
     cc_error_t err = CC_OK;
     codegen_emit_label(loop_label);
     err = codegen_read_condition();
     if (err != CC_OK) {
-        goto while_cleanup;
+        return err;
     }
     codegen_emit_jump(CG_STR_JP_Z, end_label);
     err = codegen_loop_body(end_label, loop_label);
     if (err != CC_OK) {
-        goto while_cleanup;
+        return err;
     }
     codegen_emit_jump(CG_STR_JP, loop_label);
     codegen_emit_label(end_label);
-    err = CC_OK;
-while_cleanup:
-    if (loop_label) cc_free(loop_label);
-    if (end_label) cc_free(end_label);
-    return err;
+    return CC_OK;
 }
 
 static cc_error_t codegen_statement_for(uint8_t tag) {
@@ -1080,59 +1039,51 @@ static cc_error_t codegen_statement_for(uint8_t tag) {
     has_init = ast_read_u8();
     has_cond = ast_read_u8();
     has_inc = ast_read_u8();
-    char* loop_label = codegen_new_label_persist();
-    char* end_label = codegen_new_label_persist();
-    char* inc_label = has_inc ? codegen_new_label_persist() : NULL;
+    uint16_t loop_label = codegen_new_label();
+    uint16_t end_label = codegen_new_label();
+    uint16_t inc_label = has_inc ? codegen_new_label() : loop_label;
     cc_error_t err;
     if (has_init) {
         err = codegen_read_statement(false);
         if (err != CC_OK) {
-            goto for_cleanup;
+            return err;
         }
     }
     codegen_emit_label(loop_label);
     if (has_cond) {
         err = codegen_read_condition();
         if (err != CC_OK) {
-            goto for_cleanup;
+            return err;
         }
         codegen_emit_jump(CG_STR_JP_Z, end_label);
     }
     if (has_inc) {
         inc_offset = reader_tell(reader);
         if (ast_reader_skip_node() < 0) {
-            err = CC_ERROR_CODEGEN;
-            goto for_cleanup;
+            return CC_ERROR_CODEGEN;
         }
     }
-    err = codegen_loop_body(end_label, inc_label ? inc_label : loop_label);
+    err = codegen_loop_body(end_label, inc_label);
     if (err != CC_OK) {
-        goto for_cleanup;
+        return err;
     }
     if (has_inc) {
         uint32_t body_end = reader_tell(reader);
         if (reader_seek(reader, inc_offset) < 0) {
-            err = CC_ERROR_CODEGEN;
-            goto for_cleanup;
+            return CC_ERROR_CODEGEN;
         }
         codegen_emit_label(inc_label);
         err = codegen_read_and_stream_expression();
         if (err != CC_OK) {
-            goto for_cleanup;
+            return err;
         }
         if (reader_seek(reader, body_end) < 0) {
-            err = CC_ERROR_CODEGEN;
-            goto for_cleanup;
+            return CC_ERROR_CODEGEN;
         }
     }
     codegen_emit_jump(CG_STR_JP, loop_label);
     codegen_emit_label(end_label);
-    err = CC_OK;
-for_cleanup:
-    if (loop_label) cc_free(loop_label);
-    if (end_label) cc_free(end_label);
-    if (inc_label) cc_free(inc_label);
-    return err;
+    return CC_OK;
 }
 
 static bool codegen_stream_type_is_16bit(uint8_t base, uint8_t depth) {
@@ -1433,17 +1384,13 @@ static cc_error_t codegen_stream_expression_tag(uint8_t tag) {
             if (op == OP_LAND || op == OP_LOR) {
                 cc_error_t err = CC_OK;
                 bool output_in_hl = g_expect_result_in_hl;
-                char* short_label = codegen_new_label_persist();
-                char* end_label = codegen_new_label_persist();
-                if (!short_label || !end_label) {
-                    err = CC_ERROR_CODEGEN;
-                    goto logical_cleanup;
-                }
+                uint16_t short_label = codegen_new_label();
+                uint16_t end_label = codegen_new_label();
                 err = codegen_read_condition();
-                if (err != CC_OK) goto logical_cleanup;
+                if (err != CC_OK) return err;
                 codegen_emit_jump(op == OP_LAND ? CG_STR_JP_Z : "  jp nz, ", short_label);
                 err = codegen_read_condition();
-                if (err != CC_OK) goto logical_cleanup;
+                if (err != CC_OK) return err;
                 codegen_emit_compare(CG_STR_JR_NZ, NULL, output_in_hl, true);
                 codegen_emit_jump(CG_STR_JR, end_label);
                 codegen_emit_label(short_label);
@@ -1455,11 +1402,7 @@ static cc_error_t codegen_stream_expression_tag(uint8_t tag) {
                 codegen_emit_label(end_label);
                 g_result_in_hl = output_in_hl;
                 g_result_unsigned = false;
-                err = CC_OK;
-logical_cleanup:
-                if (short_label) cc_free(short_label);
-                if (end_label) cc_free(end_label);
-                return err;
+                return CC_OK;
             }
             /* Integer promotion happens before any conversion to the destination. */
             cc_error_t err = codegen_emit_binary_op_hl(op, ast_read_u8(), g_expect_result_in_hl);
@@ -1691,7 +1634,6 @@ static cc_error_t codegen_stream_function(void) {
     gen->scope.count = 0;
     gen->scope.bytes = 0;
     gen->param_count = 0;
-    gen->function_end_label = NULL;
     gen->frame_size = 0;
     gen->loop_depth = 0;
 
@@ -1762,7 +1704,7 @@ static cc_error_t codegen_stream_function(void) {
         gen->params[i].offset = (int16_t)offset;
     }
 
-    gen->function_end_label = codegen_new_label_persist();
+    gen->function_end_label = codegen_new_label();
     codegen_emit(CG_STR_PUSH_IX);
     codegen_emit(CG_STR_IX_FRAME_SET);
     if (gen->frame_size > 0) {
@@ -1791,10 +1733,6 @@ static cc_error_t codegen_stream_function(void) {
         codegen_emit(CG_STR_POP_IX_RET);
     }
 
-    if (gen->function_end_label) {
-        cc_free(gen->function_end_label);
-        gen->function_end_label = NULL;
-    }
     codegen_emit(CG_STR_NL);
 
     return CC_OK;

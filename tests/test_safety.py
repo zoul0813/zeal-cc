@@ -32,6 +32,8 @@ class SafetyTests(unittest.TestCase):
             cls.sources[stage] = sources
             cls.build(stage, sources)
         cls.build('poison', ['tests/infrastructure/poison_parser.c', *[s for s in cls.sources['parse'] if s != 'src/parser/main.c']])
+        cls.build('no_strdup', ['tests/infrastructure/codegen_no_strdup.c',
+                                *[s for s in cls.sources['codegen'] if s != 'src/codegen/codegen.c']])
         cls.build('allocator', ['tests/infrastructure/allocator_test.c'])
 
     @classmethod
@@ -61,6 +63,21 @@ class SafetyTests(unittest.TestCase):
         self.run_stage('allocator')
         self.run_stage('allocator', 'overflow', expected=1)
         self.run_stage('allocator', 'oversize', expected=1)
+
+    def test_control_flow_without_label_allocation(self):
+        ast = self.parse((ROOT / 'tests/loop8.c').read_text())
+        asm = self.work / 'loop.asm'
+        self.run_stage('no_strdup', ast, asm)
+        text = asm.read_text()
+        definitions = re.findall(r'^(_l[0-9a-fA-F]+):', text, re.M)
+        targets = re.findall(r'\b(?:jp|jr|djnz) (?:\w+, )?(_l[0-9a-fA-F]+)', text)
+        self.assertGreater(len(set(targets)), 8)
+        self.assertEqual(len(definitions), len(set(definitions)))
+        self.assertFalse(set(targets) - set(definitions))
+
+        # A pooled string still requires duplication and must fail cleanly.
+        ast = self.parse('int main(){while(1){char *p="x"; return *p;} return 0;}')
+        self.run_stage('no_strdup', ast, asm, expected=1)
 
     def test_target_map_guard(self):
         checker = runpy.run_path(str(ROOT / 'tests/check_target_memory.py'))
